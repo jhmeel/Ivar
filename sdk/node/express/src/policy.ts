@@ -69,7 +69,12 @@ export class PolicyRefresher {
 
   constructor(private engine: Engine, private o: PolicySourceOptions, private alert: (a: Alert) => void, private onApplied: (s: PolicyStatus) => void) {}
 
+  private expiryTimer?: NodeJS.Timeout;
+
   start(): void {
+    this.checkExpiry();
+    this.expiryTimer = setInterval(() => this.checkExpiry(), 3_600_000);
+    this.expiryTimer.unref();
     if (!this.o.controlUrl) return;
     if (!this.o.keyring) throw new Error('policyKeyring is required with controlUrl');
     this.timer = setInterval(() => void this.refresh(), this.o.refreshMs ?? 30_000);
@@ -78,6 +83,7 @@ export class PolicyRefresher {
   }
 
   stop(): void {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
     if (this.timer) clearInterval(this.timer);
   }
 
@@ -86,9 +92,21 @@ export class PolicyRefresher {
    * Concurrent callers share the poll already in flight.
    */
   refresh(): Promise<boolean> {
+    this.checkExpiry();
     if (!this.o.controlUrl) return Promise.resolve(false);
     this.inFlight ??= this.poll().finally(() => (this.inFlight = undefined));
     return this.inFlight;
+  }
+
+  private warnedExpiry = 0;
+
+  /** Warn a week ahead, then daily, before the signed policy in force lapses. */
+  private checkExpiry(now = Date.now()): void {
+    const expires = Number(JSON.parse(this.engine.policyJson).expires_at ?? 0);
+    const left = expires - now;
+    if (!expires || left > 7 * 86_400_000 || now - this.warnedExpiry < 86_400_000) return;
+    this.warnedExpiry = now;
+    this.alert({ kind: 'policy_expiring', message: left > 0 ? `the signed policy in force expires in ${Math.ceil(left / 86_400_000)} days: sign and publish a renewal` : 'the signed policy in force has expired: sign and publish a renewal' });
   }
 
   private async poll(): Promise<boolean> {

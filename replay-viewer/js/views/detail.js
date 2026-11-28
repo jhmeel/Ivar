@@ -29,8 +29,33 @@ export class Detail {
     this.index = -1;
     this.tab = 'summary';
     document.getElementById('drawer-close').addEventListener('click', () => this.close());
+    this.expandBtn = document.getElementById('drawer-expand');
+    this.expandBtn.addEventListener('click', () => this.toggleExpanded());
+    let wide = false;
+    try {
+      wide = localStorage.getItem('ivar.drawer.wide') === '1';
+    } catch {
+      /* storage unavailable */
+    }
+    this.setExpanded(wide);
     document.getElementById('drawer-prev').addEventListener('click', () => this.step(-1));
     document.getElementById('drawer-next').addEventListener('click', () => this.step(1));
+  }
+
+  /** A wide drawer for reading whole records; remembered between visits. */
+  setExpanded(on) {
+    this.el.classList.toggle('wide', on);
+    this.expandBtn.setAttribute('aria-pressed', String(on));
+    this.expandBtn.setAttribute('aria-label', on ? 'Shrink detail' : 'Expand detail');
+    try {
+      localStorage.setItem('ivar.drawer.wide', on ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  toggleExpanded() {
+    this.setExpanded(!this.el.classList.contains('wide'));
   }
 
   get isOpen() {

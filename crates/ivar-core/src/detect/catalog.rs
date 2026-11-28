@@ -11,10 +11,24 @@ pub struct RuleCatalog {
 }
 
 impl RuleCatalog {
+    /// Built in rules, then the policy's preset, then its full rule
+    /// definitions, then partial overrides (`settings.rule_overrides`:
+    /// `[{rule_id, params?, enforce?, confidence?}]`), which change only the
+    /// fields they name: params are merged key by key.
     pub fn from_policy(policy: &PolicyContent) -> Self {
         let mut rules: BTreeMap<String, DetectionRule> = default_rules().into_iter().map(|r| (r.rule_id.clone(), r)).collect();
+        if let Some(name) = policy.settings.get("preset").and_then(Value::as_str) {
+            for o in preset(name) {
+                apply_override(&mut rules, &o);
+            }
+        }
         for r in &policy.rules {
             rules.insert(r.rule_id.clone(), r.clone());
+        }
+        if let Some(list) = policy.settings.get("rule_overrides").and_then(Value::as_array) {
+            for o in list {
+                apply_override(&mut rules, o);
+            }
         }
         RuleCatalog { rules }
     }
@@ -41,6 +55,11 @@ impl RuleCatalog {
 
     /// Rules outside the catalog come from plugins, whose lifecycle stage
     /// (shadow, canary, active) already decides whether they enforce.
+    fn observe_only(mut r: DetectionRule) -> DetectionRule {
+        r.enforce = false;
+        r
+    }
+
     pub fn enforced(&self, id: &str) -> bool {
         self.get(id).map(|r| r.enforce).unwrap_or(true)
     }
@@ -62,6 +81,47 @@ fn rule(id: &str, family: &str, method: M, technique: &str, stage: &str, confide
         severity,
         params,
         enforce: true,
+    }
+}
+
+/// Apply one partial override; unknown rules are ignored.
+fn apply_override(rules: &mut BTreeMap<String, DetectionRule>, o: &Value) {
+    let Some(id) = o.get("rule_id").and_then(Value::as_str) else { return };
+    let Some(r) = rules.get_mut(id) else { return };
+    if let Some(e) = o.get("enforce").and_then(Value::as_bool) {
+        r.enforce = e;
+    }
+    if let Some(c) = o.get("confidence").and_then(Value::as_f64) {
+        r.confidence = c.clamp(0.0, 1.0);
+    }
+    if let Some(p) = o.get("params").and_then(Value::as_object) {
+        let mut merged = r.params.as_object().cloned().unwrap_or_default();
+        for (k, v) in p {
+            merged.insert(k.clone(), v.clone());
+        }
+        r.params = Value::Object(merged);
+    }
+}
+
+/// Named presets: rule overrides for a kind of traffic.
+///
+/// `signed_in` is for applications whose users are logged in staff or
+/// customers (dashboards, back offices). Busy browsing, stale links and
+/// people moving between networks are normal there, so scan and
+/// enumeration limits are higher, and signals that only mean "new network"
+/// or "new device" are recorded rather than enforced until the application
+/// offers step-up verification.
+pub fn preset(name: &str) -> Vec<Value> {
+    match name {
+        "signed_in" => vec![
+            json!({"rule_id": "route_404", "enforce": false}),
+            json!({"rule_id": "route_scan_burst", "params": {"distinct_routes": 60, "window_secs": 300}}),
+            json!({"rule_id": "object_enumeration", "params": {"distinct_objects": 30, "window_secs": 300}}),
+            json!({"rule_id": "token_new_context", "enforce": false}),
+            json!({"rule_id": "new_device", "enforce": false}),
+            json!({"rule_id": "new_remote_session", "enforce": false}),
+        ],
+        _ => vec![],
     }
 }
 
@@ -95,6 +155,7 @@ pub fn default_rules() -> Vec<DetectionRule> {
         rule("new_device", "baseline.new_device", BehaviourBaselines, "T1078", "credential_theft", 0.30, 2, json!({})),
         // Privilege escalation
         rule("privileged_field_write", "privesc.role_write", PositiveSecurity, "T1098", "privilege_escalation", 0.95, 5, json!({"critical_positive_security": true})),
+        RuleCatalog::observe_only(rule("undeclared_field", "privesc.undeclared_field", PositiveSecurity, "T1098", "privilege_escalation", 0.10, 1, json!({}))),
         rule("mass_assignment", "privesc.mass_assignment", PositiveSecurity, "T1098", "privilege_escalation", 0.60, 3, json!({})),
         rule("new_admin_account", "privesc.new_admin", BehaviourBaselines, "T1136.001", "privilege_escalation", 0.70, 4, json!({})),
         rule("app_self_granted_role", "privesc.self_grant", PositiveSecurity, "T1098.003", "privilege_escalation", 0.95, 5, json!({"critical_positive_security": true})),

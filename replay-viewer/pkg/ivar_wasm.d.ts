@@ -5,10 +5,15 @@ export class Core {
     free(): void;
     [Symbol.dispose](): void;
     drift(): string;
+    evidenceFrom(from: number, limit: number): string;
     evidence(): string;
     incidents(): string;
+    lift(entity: string, by: string, reason: string, now_ms: number): string;
     constructor(policy_json: string, redaction_key_hex: string);
     process(event_json: string, now_ms: number): string;
+    replay(incident_id: string, counterfactual_json: string): string;
+    setEvidenceLimit(n: number): void;
+    standing(now_ms: number): string;
     tick(now_ms: number): string;
     updatePolicy(policy_json: string, now_ms: number): string;
 }
@@ -63,9 +68,14 @@ export interface InitOutput {
     readonly compileDeclarations: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly core_drift: (a: number) => [number, number];
     readonly core_evidence: (a: number) => [number, number];
+    readonly core_evidenceFrom: (a: number, b: number, c: number) => [number, number];
     readonly core_incidents: (a: number) => [number, number];
+    readonly core_lift: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly core_new: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly core_process: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly core_replay: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly core_setEvidenceLimit: (a: number, b: number) => void;
+    readonly core_standing: (a: number, b: number) => [number, number];
     readonly core_tick: (a: number, b: number) => [number, number];
     readonly core_updatePolicy: (a: number, b: number, c: number, d: number) => [number, number];
     readonly defaultPolicy: (a: number) => [number, number];

@@ -17,13 +17,15 @@ import { INTENT_HEADER } from './intent';
 import { ActionSink, SinkDecision, SinkRequest } from './sink';
 import { HttpTransport, Transport } from './transport';
 import { initialPolicy, persistPolicy, PolicyRefresher } from './policy';
-import type { Alert, GuardOptions, IvarOptions, IntentKeys, PolicyStatus, Verdict } from './types';
+import { consoleRouter, type ConsoleOptions } from './console';
+import type { ActionGuardHandler, Alert, GuardOptions, HeldAction, IvarOptions, IntentKeys, PolicyStatus, Refusal, Verdict } from './types';
 
 export * from './types';
 export { mintIntent, attestStep, narrowIntent, stepPublicKey, INTENT_HEADER } from './intent';
 export { ActionSink } from './sink';
 export { keyedHash } from './redact';
 export { verifyBundle } from './policy';
+export { discoverRoutes, type ConsoleOptions, type ConsoleAuth, type RouteInfo } from './console';
 
 export interface RequestIvar {
   /** Report a login attempt so spraying and takeover can be correlated. */
@@ -45,7 +47,7 @@ declare module 'express-serve-static-core' {
 
 export interface IvarMiddleware extends RequestHandler {
   /** Action sink middleware: intent binding, consequence invariants and time locks. */
-  guard(action: string, keys: IntentKeys, options?: GuardOptions): RequestHandler;
+  guard(action: string, keys: IntentKeys, options?: GuardOptions): ActionGuardHandler;
   engine: Engine;
   /** The policy in force and where it came from. */
   policy(): PolicyStatus;
@@ -53,6 +55,12 @@ export interface IvarMiddleware extends RequestHandler {
   refreshPolicy(): Promise<boolean>;
   /** Stop timers and flush. */
   close(): void;
+  /**
+   * The operator console and the API it reads, as a router:
+   * app.use('/ivar', mw.console({ auth })) serves it at /ivar/console/.
+   * Needs the embedded core (no coreUrl); with a core, use the core's console.
+   */
+  console(options: ConsoleOptions): import('express').Router;
 }
 
 const DEFAULT_ADMIN_PREFIXES = ['/admin'];
@@ -91,9 +99,22 @@ function alertSink(opts: IvarOptions): (a: Alert) => void {
   return opts.onAlert ?? ((a) => console.error(`[ivar] ${a.kind}: ${a.message}`));
 }
 
+/** Send a refusal: the app's own response through onRefuse, else IVAR's structured one. */
+function refuse(opts: IvarOptions, req: Request, res: Response, r: Refusal): void {
+  if (opts.onRefuse?.(req, res, r) === true || res.headersSent) return;
+  if (r.retryAfterSeconds) res.set('retry-after', String(r.retryAfterSeconds));
+  if (r.code === 'step_up_required') res.set('www-authenticate', 'step-up');
+  res.status(r.status).json({ error: r.message, code: r.code, action: r.action, ...(r.verdictId ? { verdict_id: r.verdictId } : {}), ...(r.details ?? {}) });
+}
+
 export function ivar(opts: IvarOptions): IvarMiddleware {
   const alert = alertSink(opts);
   const budget = opts.budgetMs ?? 1;
+  // Budget alerts are for production: under a development runtime decisions
+  // run slower and the alerts are noise. One alert a minute at most, with a count.
+  const budgetAlerts = opts.budgetMs !== undefined || process.env.NODE_ENV === 'production';
+  let overBudget = 0;
+  let budgetAlertAt = 0;
   // The budget is a steady state check: the first requests after start pay
   // for the JavaScript and WebAssembly code paths compiling once.
   const WARMUP_REQUESTS = 20;
@@ -101,8 +122,27 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
   const adminPrefixes = opts.adminPrefixes ?? DEFAULT_ADMIN_PREFIXES;
   const source = { bundle: opts.policyBundle, keyring: opts.policyKeyring, controlUrl: opts.controlUrl, refreshMs: opts.policyRefreshMs, stateFile: opts.policyStateFile, sensorId: opts.sensorId ?? 'express-sdk' };
   const signed = initialPolicy(source, alert);
-  const engine = new Engine(signed?.json ?? opts.policy, opts.redactionKey ?? '', !opts.coreUrl);
+  const engine = new Engine(signed?.json ?? opts.policy, opts.redactionKey ?? '', !opts.coreUrl, opts.warmup ?? 40);
   if (signed) persistPolicy(source.stateFile, signed.archive);
+  if (!opts.coreUrl) engine.setEvidenceLimit(opts.maxEvidence ?? 50_000);
+  let shipped = 0;
+  const shipEvidence = () => {
+    if (!opts.onEvidence) return;
+    for (;;) {
+      const w = engine.evidenceWindow(shipped + 1, 2_000);
+      if (!w.count) return;
+      // Records dropped from memory before they were shipped are gone; say so.
+      if (w.startSeq > shipped + 1 && shipped > 0) alert({ kind: 'sdk_fault', message: `evidence ${shipped + 1} to ${w.startSeq - 1} was dropped from memory before onEvidence received it: raise maxEvidence` });
+      try {
+        opts.onEvidence(w.raw, { seq: w.headSeq, hash: w.head });
+      } catch (e) {
+        alert({ kind: 'sdk_fault', message: `onEvidence failed: ${e}` });
+        return;
+      }
+      shipped = w.startSeq + w.count - 1;
+      if (shipped >= w.headSeq) return;
+    }
+  };
   const parsedPolicy = JSON.parse(engine.policyJson);
   let status: PolicyStatus = { version: engine.policyVersion, policyVersion: String(parsedPolicy.policy_version ?? ''), source: signed?.source ?? (opts.policy ? 'options' : 'default') };
   const refresher = new PolicyRefresher(engine, source, alert, (s) => (status = s));
@@ -120,7 +160,10 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
     setImmediate(() => {
       try {
         if (transport) transport.send(event, urgent);
-        else engine.process(event, Date.now());
+        else {
+          engine.process(event, Date.now());
+          shipEvidence();
+        }
       } catch (e) {
         alert({ kind: 'sdk_fault', message: String(e) });
       }
@@ -132,19 +175,18 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
 
   const apply = (req: Request, res: Response, next: NextFunction, v: Verdict): void => {
     req.ivar!.verdict = v;
+    const retry = v.expires_at ? Math.max(1, Math.ceil((v.expires_at - Date.now()) / 1000)) : undefined;
     switch (v.decision) {
       case 'block':
-      case 'contain':
       case 'refuse':
-        res.status(403).json({ error: 'request blocked', verdict_id: v.verdict_id });
-        return;
+        return refuse(opts, req, res, { code: v.decision === 'block' ? 'blocked' : 'refused', action: retry ? 'retry_later' : 'none', status: 403, message: 'request blocked', verdictId: v.verdict_id, retryAfterSeconds: retry });
+      case 'contain':
+        return refuse(opts, req, res, { code: 'contained', action: 'contact_support', status: 403, message: 'access suspended', verdictId: v.verdict_id, retryAfterSeconds: retry });
       case 'challenge':
         if (opts.onChallenge) return opts.onChallenge(req, res, v);
-        res.status(401).set('www-authenticate', 'step-up').json({ error: 'step up verification required', verdict_id: v.verdict_id });
-        return;
+        return refuse(opts, req, res, { code: 'step_up_required', action: 'step_up', status: opts.challengeStatus ?? 403, message: 'step up verification required', verdictId: v.verdict_id });
       case 'throttle':
-        res.status(429).set('retry-after', '1').json({ error: 'slow down', verdict_id: v.verdict_id });
-        return;
+        return refuse(opts, req, res, { code: 'throttled', action: 'retry_later', status: 429, message: 'slow down', verdictId: v.verdict_id, retryAfterSeconds: Math.min(retry ?? 1, 60) });
       default:
         next();
     }
@@ -152,7 +194,10 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
 
   const middleware = ((req: Request, res: Response, next: NextFunction) => {
     const started = performance.now();
-    const admin = adminPrefixes.some((p) => req.path.startsWith(p));
+    // Full path as the client sent it, and the path relative to the mount:
+    // a prefix holds wherever IVAR is mounted.
+    const fullPath = (req.originalUrl ?? req.url ?? '').split('?')[0];
+    const admin = adminPrefixes.some((p) => req.path.startsWith(p) || fullPath.startsWith(p));
     req.ivarRequestId = (req.headers['x-request-id'] as string | undefined) ?? randomUUID();
     checkClientIp(req, opts.identity(req));
     req.ivar = {
@@ -166,7 +211,7 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
       local = engine.decide(buildEvent(req, opts, { activity: 'http.request', classUid: OCSF_HTTP_ACTIVITY }, Date.now(), false), Date.now());
     } catch (e) {
       if (admin) {
-        res.status(503).json({ error: 'security check unavailable' });
+        refuse(opts, req, res, { code: 'unavailable', action: 'retry_later', status: 503, message: 'security check unavailable', retryAfterSeconds: 5 });
         alert({ kind: 'sdk_fault', message: `admin route failed closed: ${e}` });
         return;
       }
@@ -174,13 +219,25 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
       return next();
     }
     const elapsed = performance.now() - started;
-    if (++served > WARMUP_REQUESTS && elapsed > budget) alert({ kind: 'budget_exceeded', message: `local decision took ${elapsed.toFixed(3)} ms`, details: { path: req.path } });
-
-    res.on('finish', () => report(req, { activity: 'http.request', classUid: OCSF_HTTP_ACTIVITY, status: res.statusCode }));
+    if (++served > WARMUP_REQUESTS && elapsed > budget && budgetAlerts) {
+      overBudget++;
+      const now = Date.now();
+      if (now - budgetAlertAt >= 60_000) {
+        alert({ kind: 'budget_exceeded', message: `local decision took ${elapsed.toFixed(3)} ms (${overBudget} over budget in the last minute)`, details: { path: req.path, count: overBudget } });
+        budgetAlertAt = now;
+        overBudget = 0;
+      }
+    }
 
     // DETECTION_MODE is signed runtime policy: block only when the local mode
     // and the verdict's signed mode both say enforce.
-    if (local.verdict && opts.mode === 'enforce' && local.verdict.mode === 'enforce') return apply(req, res, next, local.verdict);
+    const enforcing = !!local.verdict && opts.mode === 'enforce' && local.verdict.mode === 'enforce';
+    // Refused under a standing core verdict: the core records it without
+    // judging it again, so a refused request does not escalate or multiply.
+    const refusedBy = enforcing && local.local === 'cached' && local.verdict!.decision !== 'allow' && local.verdict!.decision !== 'record' ? local.verdict!.verdict_id : undefined;
+    res.on('finish', () => (req as any).ivarConsole && res.statusCode < 400 ? undefined : report(req, { activity: 'http.request', classUid: OCSF_HTTP_ACTIVITY, status: res.statusCode, ...(refusedBy ? { attributes: { refused_by: refusedBy } } : {}) }));
+
+    if (enforcing) return apply(req, res, next, local.verdict!);
     if (local.verdict) req.ivar.verdict = { ...local.verdict, mode: 'observe' };
     next();
   }) as IvarMiddleware;
@@ -188,6 +245,7 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
   middleware.engine = engine;
   middleware.policy = () => status;
   middleware.refreshPolicy = () => refresher.refresh();
+  middleware.console = (o: ConsoleOptions) => consoleRouter(engine, o);
   middleware.close = () => {
     refresher.stop();
     transport?.close();
@@ -199,7 +257,7 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
     if (g.intentBinding) perAction[action] = g.intentBinding;
     const sink = new ActionSink(keys, policy.invariants ?? [], perAction[action] === undefined ? 'observe' : (perAction[action] as 'off' | 'observe' | 'enforce'), perAction);
     let seenVersion = engine.policyVersion;
-    return (req: Request, res: Response, next: NextFunction) => {
+    const handler = ((req: Request, res: Response, next: NextFunction) => {
       if (engine.policyVersion !== seenVersion && !g.intentBinding) {
         // A newer signed policy arrived: follow its INTENT_BINDING for this action.
         const mode = (JSON.parse(engine.policyJson).intent_binding ?? {})[action] as 'off' | 'observe' | 'enforce' | undefined;
@@ -224,7 +282,7 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
       } catch (e) {
         // Action sinks guard irreversible actions: they fail closed.
         alert({ kind: 'sdk_fault', message: `action sink failed closed: ${e}` });
-        res.status(503).json({ error: 'action check unavailable' });
+        refuse(opts, req, res, { code: 'unavailable', action: 'retry_later', status: 503, message: 'action check unavailable', retryAfterSeconds: 5 });
         return;
       }
       report(req, {
@@ -242,18 +300,34 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
           return next();
         case 'refused':
           alert({ kind: 'action_refused', message: `${action} refused: ${d.outcome.reason}` });
-          res.status(403).json({ error: 'no valid intent chain for this action' });
+          refuse(opts, req, res, { code: 'intent_missing', action: 'none', status: 403, message: 'no valid intent chain for this action', details: { reason: d.outcome.reason } });
           return;
         case 'blocked_alert':
           alert({ kind: 'invariant_breach', message: `${action} would breach ${d.outcome.invariant_id}`, details: d.outcome });
-          res.status(409).json({ error: 'consequence limit reached', invariant: d.outcome.invariant_id });
+          refuse(opts, req, res, { code: 'limit_reached', action: 'contact_support', status: 409, message: 'consequence limit reached', details: { invariant: d.outcome.invariant_id } });
           return;
         case 'held':
           alert({ kind: 'time_lock', message: `${action} held until ${new Date(d.outcome.lock.release_at).toISOString()}`, details: d.outcome.lock });
-          res.status(202).json({ status: 'held', lock_id: d.outcome.lock.lock_id, release_at: d.outcome.lock.release_at });
+          res.status(202).json({ status: 'held', code: 'held', action: g.onRelease ? 'none' : 'retry_later', lock_id: d.outcome.lock.lock_id, release_at: d.outcome.lock.release_at });
           return;
       }
+    }) as unknown as ActionGuardHandler;
+    handler.cancel = (lockId, owner) => sink.cancel(lockId, owner, { action, subject: '', identity: owner, business: '', value_moved: 0, records_read: 0, destructive: false, intent_token: null, payload: null });
+    handler.releaseDue = async () => {
+      const due = sink.releaseDue() as HeldAction[];
+      for (const h of due) {
+        try {
+          await g.onRelease?.(h);
+        } catch (e) {
+          alert({ kind: 'sdk_fault', message: `releasing held ${action} ${h.lock_id} failed: ${e}`, details: h });
+        }
+      }
+      return due;
     };
+    const releaseTimer = g.onRelease ? setInterval(() => void handler.releaseDue(), g.releaseCheckMs ?? 5000) : undefined;
+    releaseTimer?.unref();
+    handler.close = () => releaseTimer && clearInterval(releaseTimer);
+    return handler;
   };
 
   return middleware;

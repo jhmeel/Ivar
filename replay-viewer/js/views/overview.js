@@ -4,8 +4,13 @@
 import { activityChart, decisionBar, sparkline } from '../charts.js';
 import { esc, entityChip, formatElapsed, riskBar, shortId, utc } from '../ui.js';
 
+/** A card links to its filtered view only when that view has something in it. */
+function goAttr(go, n) {
+  return go && Number(n) > 0 ? `data-go="${esc(go)}" tabindex="0" role="button"` : '';
+}
+
 function kpi(label, value, sub, go, color) {
-  return `<div class="kpi" ${go ? `data-go="${esc(go)}" tabindex="0" role="button"` : ''}>
+  return `<div class="kpi" ${goAttr(go, value)}>
     <div class="k-label">${color ? `<i class="dot" style="background:var(--${color})"></i>` : ''}${esc(label)}</div>
     <div class="k-value">${esc(value)}</div>
     ${sub ? `<div class="k-sub">${sub}</div>` : ''}
@@ -30,7 +35,7 @@ export function renderOverview(el, ctx) {
           <div class="h-label">Outcome</div>
           <div class="h-meter" title="Share of verdicts issued in enforce mode"><span>Enforcing</span><b>${pct(t.enforced, t.verdicts)}</b><i><em style="width:${t.verdicts ? (t.enforced / t.verdicts) * 100 : 0}%"></em></i></div>
         </div>
-        <div class="h-main" data-go="events?decision=contain" tabindex="0" role="button">
+        <div class="h-main" ${goAttr('events?decision=contain', blocked)}>
           <div class="h-value">${blocked}</div>
           <div>
             <div class="h-title">${blocked === 1 ? 'request or source' : 'requests or sources'} blocked or contained</div>
@@ -44,13 +49,13 @@ export function renderOverview(el, ctx) {
             ['Verdicts', t.verdicts, 'events?kind=verdict', 'record', 'scored'],
             ['Enforced', t.enforced, 'events?kind=verdict', 'block', pct(t.enforced, t.verdicts)],
             ['Actions', t.actions, 'events?kind=action_request', 'action', `${m.kinds.action_receipt ?? 0} receipts`],
-          ].map(([l, v, go, c, sub]) => `<li class="step" data-go="${esc(go)}" tabindex="0" role="button"><div class="s-label"><i class="dot" style="background:var(--${c})"></i>${esc(l)}</div><div class="s-value">${esc(v)}</div><div class="s-sub">${esc(sub)}</div></li>`).join('')}
+          ].map(([l, v, go, c, sub]) => `<li class="step" ${goAttr(go, v)}><div class="s-label"><i class="dot" style="background:var(--${c})"></i>${esc(l)}</div><div class="s-value">${esc(v)}</div><div class="s-sub">${esc(sub)}</div></li>`).join('')}
         </ol>
       </section>
       ${kpi('Throttled or challenged', (m.decisions.throttle ?? 0) + (m.decisions.challenge ?? 0), `throttle ${m.decisions.throttle ?? 0} · challenge ${m.decisions.challenge ?? 0}`, 'events?decision=throttle', 'throttle')}
       ${kpi('Sessions', t.sessions, 'transcripts with every request and response', 'sessions', 'ent-session')}
       ${kpi('Entities', m.entities.length, `${m.entities.filter((e) => e.lastDecision).length} with a decision against them`, 'entities', 'ent-user')}
-      <div class="kpi ${t.gaps ? 'k-warn' : 'k-ok'}" data-go="events?kind=gap" tabindex="0" role="button">
+      <div class="kpi ${t.gaps ? 'k-warn' : 'k-ok'}" ${goAttr('events?kind=gap', t.gaps)}>
         <div class="k-label">${t.gaps ? '<i class="dot" style="background:var(--warn)"></i>' : '<svg class="k-check" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="m5 8.2 2 2 4-4.4"/></svg>'}Unobserved intervals</div>
         <div class="k-value">${t.gaps}</div>
         <div class="k-sub">${t.gaps ? 'sequence gaps: events lost in transit' : 'every sensor sequence complete'}</div>

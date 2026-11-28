@@ -57,6 +57,10 @@ pub struct DecisionCore<S: EvidenceStore = MemoryEvidenceStore> {
     signer: Option<KeyPair>,
     redactor: Redactor,
     containments: BTreeMap<String, u32>,
+    /// Entities under an unexpired block, challenge, throttle or containment,
+    /// with the time it lapses. A request a sensor refused because of one of
+    /// these is sealed and not judged again.
+    standing: BTreeMap<String, i64>,
     /// Distinct accounts seen behind each source address, up to the crowded
     /// threshold. An address carrying many accounts is a proxy, gateway or
     /// shared network, and is never contained (section 11.1).
@@ -141,6 +145,7 @@ impl DecisionCore<MemoryEvidenceStore> {
 impl<S: EvidenceStore> DecisionCore<S> {
     pub fn with_store(policy: PolicyContent, opts: CoreOptions, evidence: S) -> Result<Self, CoreError> {
         let settings = Settings::from_map(&policy.settings);
+        crate::intent::register_chains(&serde_json::to_value(&policy.settings).unwrap_or_default());
         let cedar = CedarPolicy::parse(&policy.cedar_policies).map_err(|e| CoreError::Policy(e.to_string()))?;
         let declared = Declarations::parse(&policy.declared).map_err(|e| CoreError::Policy(format!("declared intent does not parse: {e}")))?;
         let mut graph = TrustGraph::new();
@@ -162,6 +167,7 @@ impl<S: EvidenceStore> DecisionCore<S> {
             redactor: Redactor::new(&opts.redaction_key),
             signer: opts.evidence_signer,
             containments: BTreeMap::new(),
+            standing: BTreeMap::new(),
             accounts_by_ip: BTreeMap::new(),
             next_sweep: 0,
             declared,
@@ -182,6 +188,7 @@ impl<S: EvidenceStore> DecisionCore<S> {
         let cedar = CedarPolicy::parse(&policy.cedar_policies).map_err(|e| CoreError::Policy(e.to_string()))?;
         let declared = Declarations::parse(&policy.declared).map_err(|e| CoreError::Policy(format!("declared intent does not parse: {e}")))?;
         let catalog = RuleCatalog::from_policy(&policy);
+        crate::intent::register_chains(&serde_json::to_value(&policy.settings).unwrap_or_default());
         let mut changed = Vec::new();
         for r in catalog.all() {
             if self.catalog.get(&r.rule_id) != Some(r) {
@@ -231,6 +238,49 @@ impl<S: EvidenceStore> DecisionCore<S> {
     pub fn risk(&self) -> &RiskEngine {
         &self.risk
     }
+    /// Entities under a standing verdict, with the time each lapses.
+    pub fn standing_verdicts(&self, now: i64) -> Vec<(String, i64)> {
+        self.standing.iter().filter(|(_, until)| **until > now).map(|(k, until)| (k.clone(), *until)).collect()
+    }
+
+    /// An operator lifts whatever stands against an entity: its standing
+    /// verdict, the risk recorded against it and its containment count. The
+    /// lift is sealed (as a policy record, so a replay applies it at the same
+    /// point) and the returned allow verdict is what sensors must receive to
+    /// drop the cached block. Returns None when nothing stood.
+    pub fn lift(&mut self, entity_key: &str, by: &str, reason: &str, now: i64) -> Option<Verdict> {
+        let stood = self.standing.remove(entity_key).is_some_and(|until| until > now);
+        self.risk.forget(entity_key);
+        self.containments.remove(entity_key);
+        if !stood {
+            return None;
+        }
+        let eid = self.seal(EvidenceKind::Policy, now, "", json!({ "lift": entity_key, "by": by, "reason": reason }));
+        let (t, id) = entity_key.split_once(':').unwrap_or(("", entity_key));
+        Some(Verdict {
+            verdict_id: ids::derive("vrd", &[&eid, entity_key, "lift"]),
+            decision: "allow".into(),
+            entity: Some(EntityRef { r#type: t.into(), id: id.into(), role: 0 }),
+            risk: 0.0,
+            reasons: vec![format!("lifted by {by}: {reason}")],
+            sources: vec![],
+            policy_version: self.policy.policy_version.clone(),
+            // Carried for a day, so every sensor that cached the block hears it.
+            expires_at: now + 24 * 3_600_000,
+            mode: self.mode().into(),
+            evidence_ids: vec![eid],
+            time: now,
+            ladder_level: 0,
+        })
+    }
+
+    /// Re-apply a lift recorded in evidence, during a replay.
+    pub fn replay_lift(&mut self, entity_key: &str) {
+        self.standing.remove(entity_key);
+        self.risk.forget(entity_key);
+        self.containments.remove(entity_key);
+    }
+
     pub fn incidents(&self) -> &IncidentTracker {
         &self.incidents
     }
@@ -285,6 +335,7 @@ impl<S: EvidenceStore> DecisionCore<S> {
                     d.evict_idle(before);
                 }
                 self.budget.active_users(now);
+                self.standing.retain(|_, until| *until > now);
             }
             self.next_sweep = (now / SWEEP_EVERY_MS + 1) * SWEEP_EVERY_MS;
         }
@@ -320,6 +371,14 @@ impl<S: EvidenceStore> DecisionCore<S> {
                     e.declared_route = r.template.clone();
                 }
             }
+        }
+
+        // A request the sensor already refused under a standing verdict adds
+        // evidence, not a new judgement: no findings, verdicts or escalation
+        // for repeating a refused request.
+        let refused_by = ev.ext().attributes.get("refused_by").cloned().unwrap_or_default();
+        if !refused_by.is_empty() && actor_entities(&ev).iter().any(|a| self.standing.get(&a.key()).is_some_and(|until| *until > now)) {
+            return EngineOutput { evidence_id, ..Default::default() };
         }
 
         let est = established(&ev);
@@ -416,7 +475,10 @@ impl<S: EvidenceStore> DecisionCore<S> {
             }
 
             let verdict_id = ids::derive("vrd", &[&evidence_id, &entity.key()]);
-            let repeats = *self.containments.get(&entity.key()).unwrap_or(&0);
+            // Containment doubles on repeat, up to a cap (policy setting
+            // containment_max_repeats, default 3: at most 8 hours).
+            let cap = self.policy.settings.get("containment_max_repeats").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+            let repeats = (*self.containments.get(&entity.key()).unwrap_or(&0)).min(cap);
             let mut planned = plan_actions(decision, &entity, &related, &verdict_id, &evidence_ids, confidence_class(&a), now, repeats, mode);
             planned.retain(|p| {
                 !out.actions.iter().any(|x| x.planned.request.target.as_ref().map(|t| t.key()) == p.request.target.as_ref().map(|t| t.key()) && x.planned.request.action == p.request.action)
@@ -480,6 +542,10 @@ impl<S: EvidenceStore> DecisionCore<S> {
                 ladder_level: decision.ladder_level(),
             };
             self.seal(EvidenceKind::Verdict, now, "", serde_json::to_value(&verdict).unwrap_or_default());
+            if decision >= Decision::Throttle && verdict.expires_at > now {
+                let until = self.standing.entry(entity.key()).or_insert(0);
+                *until = (*until).max(verdict.expires_at);
+            }
             if decision >= Decision::Block {
                 self.feed_breaker(&enforced, &a, est, now);
             }

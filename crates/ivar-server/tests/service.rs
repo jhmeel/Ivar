@@ -80,6 +80,31 @@ async fn call(f: &Fixture, method: &str, uri: &str, body: Value, operator: Optio
 }
 
 #[tokio::test]
+async fn an_operator_lifts_a_block_and_every_sensor_hears_it() {
+    let f = fixture();
+    let decoy = json!({"activity_name": "http.request", "src_endpoint": {"ip": "203.0.113.77"}, "http_request": {"http_method": "GET", "url_path": "/.env.backup"}, "http_response": {"code": 404}, "ivar": {"sensor_id": "sdk-1", "sensor_type": "app_sdk", "sensor_seq": 1}});
+    call(&f, "POST", "/v1/events", json!({"sensor_id": "sdk-1", "events": [decoy]}), None).await;
+    let (s, standing) = call(&f, "GET", "/v1/verdicts/standing", json!(null), Some("analyst")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(standing.as_array().unwrap().iter().any(|e| e["entity"] == "ip:203.0.113.77"), "{standing}");
+
+    let (s, _) = call(&f, "POST", "/v1/verdicts/lift", json!({"entity": "ip:203.0.113.77", "reason": "pen test from our office"}), Some("analyst")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "an analyst may read but not lift");
+    let (s, _) = call(&f, "POST", "/v1/verdicts/lift", json!({"entity": "ip:203.0.113.77"}), Some("incident_lead")).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "a lift needs a reason");
+    let (s, body) = call(&f, "POST", "/v1/verdicts/lift", json!({"entity": "ip:203.0.113.77", "reason": "pen test from our office"}), Some("incident_lead")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["verdict"]["decision"], "allow");
+
+    let (_, standing) = call(&f, "GET", "/v1/verdicts/standing", json!(null), Some("analyst")).await;
+    assert!(!standing.as_array().unwrap().iter().any(|e| e["entity"] == "ip:203.0.113.77"), "nothing stands after the lift");
+    let feed = f.state.inner.lock().unwrap().feed.since(0, ivar_server::state::now_ms());
+    assert!(feed.iter().any(|v| v.decision == "allow" && v.entity.as_ref().map(|e| e.id.as_str()) == Some("203.0.113.77")), "the lift goes out on the feed");
+    let (s, _) = call(&f, "POST", "/v1/verdicts/lift", json!({"entity": "ip:203.0.113.77", "reason": "again"}), Some("incident_lead")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn open_incidents_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let id = {

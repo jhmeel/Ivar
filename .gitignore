@@ -21,3 +21,4 @@ deploy/live/app/node_modules/
 deploy/enterprise/.state/
 sdk/python/build/
 sdk/python/*.egg-info/
+sdk/node/express/console/

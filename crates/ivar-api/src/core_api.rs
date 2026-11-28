@@ -8,6 +8,11 @@ use ivar_core::DecisionCore;
 use serde_json::json;
 pub struct Core {
     inner: DecisionCore,
+    redaction_key: Vec<u8>,
+    /// The policy the core started under, and every one applied since by
+    /// version, so a replay re-judges evidence under the policy in force then.
+    first_policy: PolicyContent,
+    history: std::collections::BTreeMap<u64, PolicyContent>,
 }
 impl Core {
     /// `policy_json` is a PolicyContent; `redaction_key_hex` the deployment's
@@ -15,8 +20,10 @@ impl Core {
     pub fn new(policy_json: &str, redaction_key_hex: &str) -> Result<Core, String> {
         let policy: PolicyContent = serde_json::from_str(policy_json).map_err(err)?;
         let key = hex::decode(redaction_key_hex).map_err(err)?;
-        let inner = DecisionCore::new(policy, CoreOptions { evidence_signer: None, redaction_key: key }).map_err(err)?;
-        Ok(Core { inner })
+        let inner = DecisionCore::new(policy.clone(), CoreOptions { evidence_signer: None, redaction_key: key.clone() }).map_err(err)?;
+        let mut history = std::collections::BTreeMap::new();
+        history.insert(policy.version, policy.clone());
+        Ok(Core { inner, redaction_key: key, first_policy: policy, history })
     }
 
     /// Apply a newer verified PolicyContent without losing the trust graph,
@@ -27,8 +34,11 @@ impl Core {
             Ok(p) => p,
             Err(e) => return err(e),
         };
-        match self.inner.update_policy(policy, now_ms as i64) {
-            Ok(changed) => json!({ "applied": true, "changed_rules": changed }).to_string(),
+        match self.inner.update_policy(policy.clone(), now_ms as i64) {
+            Ok(changed) => {
+                self.history.insert(policy.version, policy);
+                json!({ "applied": true, "changed_rules": changed }).to_string()
+            }
             Err(e) => err(e),
         }
     }
@@ -65,6 +75,71 @@ impl Core {
 
     pub fn drift(&self) -> String {
         serde_json::to_string(&self.inner.drift_report()).unwrap_or_else(err)
+    }
+
+    /// Up to `limit` records from sequence `from`, as the exact JSON text of
+    /// the stored records, so a window verifies on its own; with the chain
+    /// head and the oldest sequence still held.
+    pub fn evidence_from(&self, from: f64, limit: f64) -> String {
+        use ivar_core::evidence::EvidenceStore;
+        let ev = self.inner.evidence();
+        let records = ev.records_from(from.max(1.0) as u64, limit.max(1.0) as usize);
+        let (head_seq, head) = ev.head();
+        json!({ "records": records, "head_seq": head_seq, "head": head, "first_seq": ev.first_seq() }).to_string()
+    }
+
+    /// Build a verified replay of one incident from the evidence this core
+    /// holds: re-executed, and refused if any verdict does not reproduce.
+    /// With `counterfactual_json` (a PolicyContent), the same evidence is
+    /// judged under that policy too, inside the replay only.
+    pub fn replay(&self, incident_id: &str, counterfactual_json: &str) -> String {
+        use ivar_core::evidence::EvidenceStore;
+        let Some(inc) = self.inner.incidents().get(incident_id) else { return err("unknown incident") };
+        let cf: Option<PolicyContent> = if counterfactual_json.trim().is_empty() {
+            None
+        } else {
+            match serde_json::from_str(counterfactual_json) {
+                Ok(p) => Some(p),
+                Err(e) => return err(e),
+            }
+        };
+        let records = self.inner.evidence().records();
+        let later = self.history.iter().filter(|(v, _)| **v != self.first_policy.version).map(|(k, v)| (*k, v.clone())).collect();
+        let req = ivar_replay::ReplayRequest {
+            records: &records,
+            live_policy: &self.first_policy,
+            counterfactual_policy: cf.as_ref(),
+            incident_id,
+            entity_keys: inc.affected_entities.iter().map(|e| e.key()).collect(),
+            keyring: None,
+            redaction_key: self.redaction_key.clone(),
+            expected_layers: vec!["app_sdk"],
+            signer: None,
+            policy_history: later,
+        };
+        match ivar_replay::build_replay(&req) {
+            Ok(b) => serde_json::to_string(&b).unwrap_or_else(err),
+            Err(e) => err(e),
+        }
+    }
+
+    /// Keep at most `n` evidence records in memory (0: no limit).
+    pub fn set_evidence_limit(&mut self, n: f64) {
+        self.inner.evidence_mut().set_limit(n.max(0.0) as usize);
+    }
+
+    /// Entities under a standing verdict and when each lapses.
+    pub fn standing(&self, now_ms: f64) -> String {
+        json!(self.inner.standing_verdicts(now_ms as i64).into_iter().map(|(entity, until)| json!({ "entity": entity, "until": until })).collect::<Vec<_>>()).to_string()
+    }
+
+    /// Lift what stands against an entity; returns the allow verdict sensors
+    /// must receive, or an error when nothing stood.
+    pub fn lift(&mut self, entity: &str, by: &str, reason: &str, now_ms: f64) -> String {
+        match self.inner.lift(entity, by, reason, now_ms as i64) {
+            Some(v) => serde_json::to_string(&v).unwrap_or_else(err),
+            None => err("nothing stands against that entity"),
+        }
     }
 
     pub fn tick(&mut self, now_ms: f64) -> String {

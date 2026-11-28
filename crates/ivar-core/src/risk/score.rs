@@ -129,6 +129,11 @@ impl RiskEngine {
     }
 
     /// Drop evidence that no longer counts on either timescale.
+    /// Forget everything recorded against an entity (an operator lifted it).
+    pub fn forget(&mut self, key: &str) {
+        self.ledgers.remove(key);
+    }
+
     pub fn prune(&mut self, now: i64) {
         let h = self.half_life_slow_ms;
         for l in self.ledgers.values_mut() {

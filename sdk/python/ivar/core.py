@@ -50,6 +50,22 @@ class Core(_Handle):
     def update_policy(self, policy: dict, now: int | None = None) -> None:
         self._call("update_policy", {"policy": policy, "now_ms": now if now is not None else now_ms()})
 
+    def evidence_from(self, from_seq: int = 1, limit: int = 1000) -> dict:
+        """A window of sealed evidence: records, chain head and oldest sequence held."""
+        return self._call("evidence_from", {"from": from_seq, "limit": limit})
+
+    def set_evidence_limit(self, n: int) -> None:
+        """Keep at most n records in memory (0: unlimited)."""
+        self._call("set_evidence_limit", {"limit": n})
+
+    def standing(self, now: int | None = None) -> list:
+        """Entities under a standing verdict and when each lapses."""
+        return self._call("standing", {"now_ms": now if now is not None else now_ms()})
+
+    def lift(self, entity: str, reason: str, by: str = "sdk", now: int | None = None) -> dict:
+        """Lift what stands against an entity; returns the allow verdict."""
+        return self._call("lift", {"entity": entity, "by": by, "reason": reason, "now_ms": now if now is not None else now_ms()})
+
     def evidence(self) -> list:
         return self._call("evidence")
 

@@ -450,3 +450,29 @@ pre.json .n { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media (prefers-reduced-transparency: reduce) { .topbar, .player, .drawer, .tip { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--panel); } }
 @media print { .topbar, .player, .sidebar, .drawer { display: none !important; } .app { display: block; } }
+
+/* Live connection status in the header. */
+.live-status { gap: 10px; font-size: 13px; color: var(--muted); }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.status-dot[data-state="connected"] { background: var(--verified); box-shadow: 0 0 0 3px color-mix(in srgb, var(--verified) 25%, transparent); }
+.status-dot[data-state="connecting"] { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.status-dot[data-state="retrying"] { background: var(--danger); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .status-dot { animation: none !important; } }
+
+/* Expanded detail: most of the screen, records at full height. */
+.drawer.wide { left: max(8px, 8vw); width: auto; }
+.drawer.wide pre.json { max-height: none; }
+@media (max-width: 720px) { .drawer.wide { left: 8px; } }
+
+/* Trust graph: nodes can be picked. */
+svg.pickable g.node { cursor: pointer; outline: none; }
+svg.pickable g.node .hit { fill: transparent; stroke: none; }
+svg.pickable g.node:hover .ent, svg.pickable g.node:focus-visible .ent { stroke: var(--ink); stroke-width: 2; }
+g.node.picked .ent { stroke: var(--accent); stroke-width: 3; }
+g.node.dim, line.edge.dim { opacity: 0.25; }
+line.edge.hot { stroke: var(--accent); stroke-width: 2.5; }
+.node-info { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); display: grid; gap: 8px; font-size: 12.5px; }
+.node-info .ni-head { display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.node-info ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; max-height: 160px; overflow: auto; }
+.node-info .ni-actions { display: flex; gap: 8px; flex-wrap: wrap; }

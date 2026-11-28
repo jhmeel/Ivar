@@ -11,13 +11,14 @@ import { EventsView } from './views/events.js';
 import { Detail } from './views/detail.js';
 import { SessionsView } from './views/sessions.js';
 import { EntitiesView } from './views/entities.js';
+import { RoutesView } from './views/routes.js';
 import { renderGraph } from './views/graph.js';
 import { LiveSource } from './live.js';
 import { exportMp4, defaultSpeed } from './video/encode.js';
 import { Theater } from './theater.js';
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['overview', 'events', 'sessions', 'entities', 'graph'];
+const VIEWS = ['overview', 'events', 'sessions', 'entities', 'routes', 'graph'];
 
 const state = {
   live: null,
@@ -36,6 +37,8 @@ const state = {
 
 // The context every view receives.
 const ctx = {
+  /** The live connection, for views that ask the core for more. */
+  liveSource: () => state.liveSource,
   get model() {
     // The overview answers "as of the playhead" from the frames up to it;
     // the other views filter by the cursor themselves.
@@ -84,11 +87,13 @@ const views = {};
 const events = new EventsView(document.querySelector('.view[data-view=events]'), ctx);
 const sessions = new SessionsView(document.querySelector('.view[data-view=sessions]'), ctx);
 const entities = new EntitiesView(document.querySelector('.view[data-view=entities]'), ctx);
+const routes = new RoutesView(document.querySelector('.view[data-view=routes]'), ctx);
 const detail = new Detail(ctx);
 views.overview = (el) => renderOverview(el, ctx);
 views.events = () => events.render();
 views.sessions = () => sessions.render();
 views.entities = () => entities.render();
+views.routes = () => routes.render();
 views.graph = (el) => renderGraph(el, ctx);
 
 // Verification seal: idle, busy, ok, live or error.
@@ -129,6 +134,7 @@ const TITLES = {
   events: ['Events', 'Every frame, searchable. Select one to see what was sent, what it caused and the sealed evidence.'],
   sessions: ['Sessions', 'What each session sent and received, with the IVAR decisions in line.'],
   entities: ['Entities', 'Every address, identity, session and service the incident touched, ranked by risk.'],
+  routes: ['Routes', 'Every route the application serves and every route seen in the evidence, with hits and refusals.'],
   graph: ['Graph', 'Trust edges, the estate, pipeline latency and the timeline at the playhead.'],
 };
 
@@ -214,7 +220,15 @@ function startLive(e) {
   state.source = 'live';
   seal('busy', 'Connecting…', 'Reading sealed evidence from the core and verifying its hash chain.');
   const base = $('live-url').value.trim();
+  try {
+    localStorage.setItem('ivar.live', JSON.stringify({ base, operator: $('live-operator').value.trim(), roles: $('live-roles').value.trim() }));
+  } catch {
+    /* storage unavailable: nothing remembered */
+  }
+  showLiveState({ state: 'connecting' }, base);
+  routes.reset();
   const src = new LiveSource({
+    onState: (st) => showLiveState(st, base),
     base,
     operator: $('live-operator').value.trim(),
     roles: $('live-roles').value.trim(),
@@ -244,16 +258,44 @@ function startLive(e) {
   src.start();
 }
 
+// The header shows the connection, not a form, once a core is live: the
+// Connect form comes back only after a disconnect.
+let retryTimer = null;
+function showLiveState(st, base) {
+  const host = base || location.host;
+  clearInterval(retryTimer);
+  const live = state.source === 'live';
+  $('live-status').hidden = !live || st.state === 'disconnected';
+  $('live-loaders').hidden = !live || st.state !== 'disconnected';
+  $('live-retry').hidden = st.state !== 'retrying';
+  $('live-dot').dataset.state = st.state;
+  const label = $('live-state');
+  if (st.state === 'connecting') label.textContent = `Connecting to ${host}…`;
+  if (st.state === 'connected') label.textContent = `Connected · ${host}`;
+  if (st.state === 'retrying') {
+    const paint = () => (label.textContent = `Core unreachable · retrying in ${Math.max(0, Math.ceil((st.retryAt - Date.now()) / 1000))}s`);
+    paint();
+    retryTimer = setInterval(paint, 1000);
+  }
+}
+
 function setSource(source) {
   document.querySelectorAll('[data-source]').forEach((b) => {
     b.classList.toggle('on', b.dataset.source === source);
     b.setAttribute('aria-selected', String(b.dataset.source === source));
   });
   $('replay-loaders').hidden = source !== 'replay';
-  $('live-loaders').hidden = source !== 'live';
   if (source === 'replay') {
     state.liveSource?.stop();
+    state.liveSource = null;
     state.source = 'replay';
+    $('live-loaders').hidden = true;
+    $('live-status').hidden = true;
+  } else {
+    state.source = 'live';
+    const connected = !!state.liveSource?.running;
+    $('live-loaders').hidden = connected;
+    $('live-status').hidden = !connected;
   }
 }
 
@@ -358,9 +400,12 @@ try {
 } catch {
   /* storage unavailable */
 }
-$('play').addEventListener('click', () => {
+// Play opens the replay full screen and plays it there; Shift+click (or
+// Shift+Space) plays inline instead.
+$('play').addEventListener('click', (e) => {
   if (player.playing) player.pause();
-  else player.play();
+  else if (e.shiftKey) player.play();
+  else return openTheater();
   onFrame(player.index);
 });
 $('step').addEventListener('click', () => player.step(1));
@@ -406,11 +451,13 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) return openTheater();
   if (e.key === 'Escape' && detail.isOpen) return detail.close();
   if (detail.isOpen && (e.key === 'j' || e.key === 'k')) return detail.step(e.key === 'j' ? 1 : -1);
+  if (detail.isOpen && (e.key === 'x' || e.key === 'X')) return detail.toggleExpanded();
   if (e.key === 'ArrowRight') player.step(1);
   if (e.key === 'ArrowLeft') player.step(-1);
   if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) {
     e.preventDefault();
-    $('play').click();
+    if (e.shiftKey || player.playing) $('play').dispatchEvent(new MouseEvent('click', { shiftKey: e.shiftKey }));
+    else openTheater();
   }
   const n = Number(e.key);
   if (!e.ctrlKey && !e.metaKey && n >= 1 && n <= VIEWS.length && !(e.target instanceof HTMLInputElement)) ctx.go(VIEWS[n - 1]);
@@ -428,8 +475,31 @@ window.ivarExportMp4 = async (bundleText, keyringText, redactionKeyHex, options 
   return { base64: btoa(bin), codec, seconds, speed, frames: bundle.frames.length, verdicts: reExecution.recorded_verdicts };
 };
 
-// A console served by a core at /console/ opens on live mode.
+$('live-disconnect').addEventListener('click', () => {
+  state.liveSource?.stop();
+  state.liveSource = null;
+  showLiveState({ state: 'disconnected' });
+});
+$('live-retry').addEventListener('click', () => state.liveSource?.retryNow());
+
+// A console served by a core, or embedded in an application, opens on live
+// mode and connects by itself. The core is the path the console is served
+// under (/console/ on a core, /ivar/console/ for an app that mounts IVAR at
+// /ivar), unless ?core= or an ivar-core meta tag names another.
 if (location.pathname.includes('/console')) {
-  setSource('live');
+  const params = new URLSearchParams(location.search);
+  const meta = document.querySelector('meta[name="ivar-core"]')?.content;
+  const prefix = location.pathname.replace(/\/console(\/.*)?$/, '');
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem('ivar.live') ?? '{}');
+  } catch {
+    /* nothing remembered */
+  }
+  $('live-url').value = params.get('core') ?? meta ?? prefix;
   $('live-url').placeholder = location.origin;
+  if (saved.operator) $('live-operator').value = saved.operator;
+  if (saved.roles) $('live-roles').value = saved.roles;
+  setSource('live');
+  startLive();
 }

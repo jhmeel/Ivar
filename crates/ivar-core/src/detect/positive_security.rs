@@ -37,7 +37,12 @@ impl PositiveSecurityDetector {
                     out.extend(finding(ctx, ev, "privileged_field_write", actors.clone(), format!("write to privileged field `{key}` on {}", route.template)));
                 }
             } else if !route.allowed_properties.iter().any(|p| p == key) {
-                out.extend(finding(ctx, ev, "mass_assignment", actors.clone(), format!("undeclared field `{key}` on {}", route.template)));
+                let mode = if route.extra_fields.is_empty() { ctx.policy.settings.get("extra_fields").and_then(|v| v.as_str()).unwrap_or("block") } else { route.extra_fields.as_str() };
+                match mode {
+                    "allow" => {}
+                    "record" => out.extend(finding(ctx, ev, "undeclared_field", actors.clone(), format!("field `{key}` is not in the schema of {}", route.template))),
+                    _ => out.extend(finding(ctx, ev, "mass_assignment", actors.clone(), format!("undeclared field `{key}` on {}", route.template))),
+                }
             }
         }
         if let Some(owner) = ev.ext().attributes.get("record_owner") {

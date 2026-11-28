@@ -81,6 +81,23 @@ impl Core {
     pub fn update_policy(&mut self, policy_json: &str, now_ms: f64) -> String {
         self.0.update_policy(policy_json, now_ms)
     }
+    #[wasm_bindgen(js_name = evidenceFrom)]
+    pub fn evidence_from(&self, from: f64, limit: f64) -> String {
+        self.0.evidence_from(from, limit)
+    }
+    #[wasm_bindgen(js_name = setEvidenceLimit)]
+    pub fn set_evidence_limit(&mut self, n: f64) {
+        self.0.set_evidence_limit(n)
+    }
+    pub fn standing(&self, now_ms: f64) -> String {
+        self.0.standing(now_ms)
+    }
+    pub fn replay(&self, incident_id: &str, counterfactual_json: &str) -> String {
+        self.0.replay(incident_id, counterfactual_json)
+    }
+    pub fn lift(&mut self, entity: &str, by: &str, reason: &str, now_ms: f64) -> String {
+        self.0.lift(entity, by, reason, now_ms)
+    }
 }
 
 #[wasm_bindgen]

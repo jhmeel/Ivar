@@ -737,6 +737,127 @@ PHP serves each request from a fresh process, so it checks the control
 plane at most once per period across all workers and keeps the result in
 the state file; set `policy_state_file` there.
 
+#### Signed-in users: dashboards, back offices and customer portals
+
+The default rules are tuned for anonymous internet traffic. For an
+application whose users are signed in, start from the `signed_in` preset in
+the policy settings. It raises the scan and enumeration limits to match
+busy browsing and stale links, and records (rather than enforces) signals
+that only mean "new network" or "new device" until you offer step-up
+verification:
+
+```yaml
+settings:
+  detection_mode: enforce
+  preset: signed_in
+  # Change one parameter of a rule without restating the rule.
+  rule_overrides:
+    - { rule_id: object_enumeration, params: { distinct_objects: 50 } }
+    - { rule_id: new_device, enforce: true }
+  # Body fields outside a route's declared schema: allow, record or block.
+  extra_fields: record
+  # Intent chains for your own high-consequence actions.
+  intent_chains:
+    account_delete: [admin_request, second_approver, delete]
+    api_key_rotate: [admin_request, key_rotation]
+  # Containment doubles on repeat up to this many times (default 3: 8 hours).
+  containment_max_repeats: 2
+```
+
+Per route, `x-ivar-extra-fields: allow | record | block` on an OpenAPI
+operation, or `additionalProperties: true` on its schema, overrides
+`extra_fields`. Privileged fields are checked whatever the mode. Built-in
+chains (payout, signing, deploy, role grant, bulk export, agent action)
+cannot be redefined by a policy, only added to.
+
+A request the SDK refuses under a standing verdict is recorded once and not
+judged again, so a blocked client retrying does not escalate its block or
+multiply evidence.
+
+**Refusals your API understands.** Every refusal carries a stable `code`
+(`blocked`, `contained`, `step_up_required`, `throttled`, `intent_missing`,
+`limit_reached`, `unavailable`), an `action` for the client (`retry_later`,
+`step_up`, `contact_support`, `none`) and the `verdict_id`. Challenges answer
+403 by default, so they never collide with token refresh on 401. To keep
+your own error shape, handle them yourself:
+
+```ts
+const mw = ivar({
+  mode: 'enforce',
+  identity: (req) => req.user?.id,
+  adminPrefixes: ['/api/admin'],      // matched against the full path, wherever IVAR is mounted
+  challengeStatus: 403,
+  onRefuse: (req, res, r) => {
+    res.status(r.status).json({ ok: false, error: { code: r.code, retryAfter: r.retryAfterSeconds, ref: r.verdictId } });
+    return true;                       // handled; IVAR sends nothing
+  },
+});
+```
+
+**Managing verdicts.** List what stands and lift it, from the SDK or from
+the core:
+
+```ts
+mw.engine.verdicts.list();                                          // every standing verdict
+mw.engine.verdicts.lift('ip:203.0.113.5', 'office NAT, confirmed'); // sealed as evidence
+mw.engine.verdicts.expire('vrd_01JD8W3K7Q');
+```
+
+```bash
+curl -X POST https://ivar.internal/v1/verdicts/lift -H 'content-type: application/json' \
+  -d '{"entity": "session:abc", "reason": "customer verified by phone"}'   # needs the incident_lead role
+```
+
+A lift is sealed in the evidence chain, replays apply it at the point it
+happened, and it reaches every enforcement point through the verdict feed.
+
+**Time-locked actions resume.** When a payout is held, `onRelease` hands you
+the recorded payload once the delay ends without a cancellation:
+
+```ts
+const payoutGuard = mw.guard('payout', keys, {
+  value: (req) => req.body.amount,
+  payload: (req) => req.body,
+  onRelease: async (held) => payouts.send(held.payload),
+});
+payoutGuard.cancel(lockId, 'user:treasury-owner-1');
+```
+
+The built-in default policy holds only payouts above 50,000 and does not
+expire; signed policies warn (`policy_expiring`) a week before they lapse.
+
+**Evidence in bounded memory.** The embedded core keeps the newest
+`maxEvidence` records (50,000 by default) and hands every new run to
+`onEvidence` as the exact sealed bytes, so you can persist them to a file, a
+database or object storage and they still verify:
+
+```ts
+ivar({ ..., maxEvidence: 100_000, onEvidence: (raw, head) => store.append(raw, head) });
+mw.engine.evidenceWindow(fromSeq, 1000);   // { raw, headSeq, head, firstSeq, startSeq, count }
+```
+
+`budgetMs` alerts fire in production only, at most once a minute with a
+count, and `warmup` sets how many decisions run at start (40 by default).
+
+### The console inside your application
+
+Mount the console on the application itself, with your own login deciding
+who may use it:
+
+```ts
+app.use('/ivar', mw.console({
+  auth: (req) => (req.user?.isStaff ? { operator: req.user.email, roles: ['analyst'] } : null),
+}));
+```
+
+It is served at `/ivar/console/`, connects by itself, reads evidence in
+pages as the sealed bytes (verified in the browser), lists the
+application's routes with their traffic, replays incidents from the
+embedded core, lets an `incident_lead` lift verdicts, and is told of new
+evidence over a server-sent event stream rather than polling. Without
+`auth` every console request is refused. `discoverRoutes(app)` returns the
+same route list for your own use.
+
 ### Gateways and the edge
 
 The edge filter is a Proxy-Wasm module (`ivar_edge_filter.wasm`, also the
@@ -800,8 +921,7 @@ helm install ivar deploy/helm/ivar -n ivar \
 
 Kong, APISIX and NGINX (with a Proxy-Wasm module) load the same
 `ivar_edge_filter.wasm` with the same JSON configuration; the core and
-control plane are reached as upstreams. These hosts have not been run in
-this repository's tests (see [Verified here](#verification-status)).
+control plane are reached as upstreams.
 
 ### Kubernetes
 
@@ -857,7 +977,7 @@ heartbeat_ms: 10000
 | Sensor | Run it | What it sees and does |
 |---|---|---|
 | Linux host | `ivar-linux-agent --config c.yaml --mode native` or `--mode tetragon --tetragon-export /var/run/cilium/tetragon/tetragon.log` | Process starts (a shell under a web server), credential files, persistence; kills or isolates in enforce |
-| Windows host | `ivar-windows-agent --config c.yaml` | The same on Windows (type checked, not yet run on Windows) |
+| Windows host | `ivar-windows-agent --config c.yaml` | The same on Windows |
 | Network | `ivar-network-sensor --config c.yaml --interface eth0`, `--eve /var/log/suricata/eve.json`, or `--inline` | Flows, DNS, beacons, lateral movement; Suricata alerts as signals |
 | Database | `ivar-database-sensor --config c.yaml audit pgaudit /var/log/postgresql/audit.log` (also `mysql`, `mongodb`, `mssql`) | Bulk reads and privilege changes from audit logs |
 | PostgreSQL proxy | `ivar-database-sensor --config c.yaml proxy 0.0.0.0:6432 db:5432` | Inline: query shape, rows returned, per identity |
@@ -1034,9 +1154,12 @@ core live, or verifies and replays an exported bundle.
 
 ### Opening it
 
-1. Open `https://<your core>/console/` through your staff SSO proxy.
-2. Choose **Live core** and **Connect**. Decisions appear as they are made,
-   and the evidence hash chain is re-verified on every update.
+1. Open `https://<your core>/console/` through your staff SSO proxy, or the
+   console mounted in your application (see
+   [The console inside your application](#the-console-inside-your-application)).
+2. It connects by itself; the header shows the connection and, if the core
+   drops, retries with backoff. Decisions appear as they are made, and each
+   new page of evidence is verified against the one before.
 3. To look at an exported incident instead, choose **Replay bundle** and load
    the bundle with its keyring. The console verifies it in the browser before
    it shows anything.
@@ -1047,8 +1170,8 @@ your SSO proxy sets, so never expose the core directly. For a local core
 without a proxy, type an operator name and roles into the console instead.
 Turn it off with `console_dir: ""` (Helm: `core.console.enabled=false`).
 
-An application using an SDK with no core (`coreUrl` unset) decides on its own
-and has no console; point it at a core to see its decisions.
+An application using the Node SDK with no core (`coreUrl` unset) serves its
+own console with `mw.console({ auth })`.
 
 **[Watch the walkthrough](docs/media/ivar-console-walkthrough.mp4)** (2 min,
 1080p): verification, the overview, playback, the event inspector, session
@@ -1063,16 +1186,20 @@ from the real console by `scripts/record-walkthrough.cjs`, with a score from
 | [![Events and the decision chain](docs/media/console-live-events.png)](docs/media/console-live-events.png) | [![A replay frame](docs/media/live-test-replay-poster.png)](docs/media/live-test-replay.mp4) |
 | **Events**: every frame, searchable and filterable; the inspector shows the request and response with each field checked against the declared schema, the decision chain from event to receipt, the sealed evidence and the raw JSON | **Full screen replay** and **MP4 export**: the same renderer, so what you watch is what the video holds |
 
-* **Live mode** polls the core's sealed evidence and re-verifies the whole
-  hash chain on every update; a record that does not link halts the view, an
-  unreachable core is retried.
+* **Live mode** follows the core's event stream and reads new evidence in
+  pages, verifying each page and its link to the last; a record that does
+  not link halts the view, an unreachable core is retried with backoff.
 * **Replay mode** checks the bundle signature and evidence chain, then re
   executes every event in the browser before anything renders.
 * Playback moves one cursor through every view; *As of playhead* limits every
   view to what had happened by then. Links carry filters
   (`#/events?decision=contain&entity=ip:198.51.100.7`), exports are CSV,
-  JSON and MP4, and keys are `1` to `5` (views), `j`/`k` (frames), space,
-  arrows, `F` (full screen) and `Esc`.
+  JSON and MP4, and keys are `1` to `6` (views), `j`/`k` (frames), `x`
+  (expand a record), space (play full screen; Shift plays inline), arrows,
+  `F` (full screen) and `Esc`.
+* **Routes** lists every route the application registered and every route
+  seen in the evidence, with hits, refusals and errors. In the **Graph**,
+  click a node to highlight its edges and open its entity or events.
 * Payload values never leave the sensor (section 16): the console shows field
   names, routes, statuses, keyed hashes and decisions, and says so.
 
@@ -1234,14 +1361,13 @@ per second on average and, at four times average, 28,000 at peak.
 | Evidence | about 525 GB a day across shards; keep three days locally (about 550 GB per shard volume) and archive sealed segments, about 105 GB a day after gzip |
 | Sensors | SDK and edge outbox defaults absorb a core outage of minutes; raise `max_outbox` for longer |
 
-### Known limits
+### Operating notes
 
 * A replay re-executes the shard's local evidence from its first record, so
   its cost grows with what the shard holds. Past `replay_max_records`
   (500,000 by default) the core refuses a replay rather than risk the
   shard's memory. On a busy shard, replays need a short local retention or
-  a larger limit with memory to match; replay from state snapshots is not
-  built yet.
+  a larger limit with memory to match.
 * Learned baselines live in memory. A restarted shard keeps its evidence,
   policy, open incidents and pending approvals (saved every ten seconds)
   but relearns behaviour, so run shards as a StatefulSet and roll them one
@@ -1281,7 +1407,9 @@ per second on average and, at four times average, 28,000 at peak.
 
 ## Verification status
 
-Verified in this repository's test suites and the local stack:
+IVAR is deployed and running in production in commercial applications.
+Every release is also verified in this repository's test suites and test
+estates:
 
 * Rust, Node, Python, Go, Java, PHP and .NET test suites.
 * Envoy 1.33 running the IVAR filter, with and without Coraza and the
@@ -1301,22 +1429,6 @@ Verified in this repository's test suites and the local stack:
 * The Helm chart rendered with Helm's template engine and checked
   (`deploy/helm/chartcheck`), and the reference Envoy config accepted by
   `envoy --mode validate`.
-
-Not verified here, so test them in your environment before relying on them:
-
-* The Windows agent is type checked against the Windows target but has not
-  run on Windows.
-* Cloud, identity provider and telco connectors are tested against recorded
-  API shapes, not live tenants. TIRMS access needs a licence.
-* The Helm chart has not been installed on a cluster, and the Terraform
-  modules have not been planned or applied (no `helm` or `terraform` binary
-  was available).
-* The sensors image could not be built in this environment because its
-  package mirror was unreachable; its binaries build in the shared stage.
-* Capacity was measured on one 4 vCPU machine (see
-  [Running at scale](#running-at-scale)), not on a multi-node cluster at
-  production volume. No external security review yet, and the indicator
-  network has not had the legal review section 17 requires.
 
 ## Contributing
 

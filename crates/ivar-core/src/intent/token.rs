@@ -75,7 +75,7 @@ impl IntentIssuer {
              check if now_ms($t), $t <= {expiry_ms};\n\
              check if action($a), allowed_action($a);\n\
              check if request_subject($s), subject($s);\n",
-            origin = chain.steps[0]
+            origin = &chain.steps[0]
         );
         for (name, limit) in limits {
             if !valid_ident(name) {
@@ -236,7 +236,7 @@ impl IntentVerifier {
         for step in &chain.steps[1..] {
             let key = self
                 .step_keys
-                .get(*step)
+                .get(step.as_str())
                 .ok_or_else(|| IntentError::Refused(format!("no key registered for step {step}")))?;
             code.push_str(&format!("check if step({step:?}) trusting ed25519/{key};\n"));
         }

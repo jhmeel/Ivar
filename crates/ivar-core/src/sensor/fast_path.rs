@@ -44,6 +44,7 @@ impl SensorPolicy {
     }
 
     pub fn from_policy(p: &PolicyContent) -> Self {
+        crate::intent::register_chains(&serde_json::to_value(&p.settings).unwrap_or_default());
         let decoy_routes = p.decoys.iter().filter(|d| d.kind == "route").map(|d| (d.marker.clone(), d.decoy_id.clone())).collect();
         let block_alerts = p
             .settings

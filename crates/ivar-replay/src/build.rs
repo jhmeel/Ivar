@@ -58,6 +58,9 @@ fn reexecute(records: &[EvidenceRecord], policy: &PolicyContent, history: &BTree
                 out.extend(o.verdicts);
             }
             EvidenceKind::Policy => {
+                if let Some(k) = r.payload.get("lift").and_then(|v| v.as_str()) {
+                    core.replay_lift(k);
+                }
                 if let Some(v) = r.payload.get("version").and_then(|v| v.as_u64()) {
                     let p = history.get(&v).ok_or_else(|| ReplayError::Policy(format!("policy version {v} applied live is missing from the replay history")))?;
                     core.update_policy(p.clone(), r.time).map_err(|e| ReplayError::Policy(e.to_string()))?;

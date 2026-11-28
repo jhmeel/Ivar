@@ -11,7 +11,9 @@ use ivar_contracts::Verdict;
 use std::collections::VecDeque;
 
 /// Decisions that apply to an entity's later requests.
-const STANDING: &[&str] = &["contain", "throttle", "challenge"];
+/// Decisions that apply to an entity's later requests; "allow" is an
+/// operator's lift, which every enforcement point must hear to drop a block.
+const STANDING: &[&str] = &["contain", "block", "throttle", "challenge", "allow"];
 
 pub struct VerdictFeed {
     entries: VecDeque<(u64, Verdict)>,

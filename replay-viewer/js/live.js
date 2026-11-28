@@ -59,7 +59,7 @@ export function recordsToFrames(records, { inferGaps = true } = {}) {
 }
 
 export class LiveSource {
-  constructor({ base, operator, roles, onUpdate, onError, intervalMs = 2000 }) {
+  constructor({ base, operator, roles, onUpdate, onError, onState = () => {}, intervalMs = 2000 }) {
     this.base = (base || '').replace(/\/$/, '');
     this.headers = {};
     if (operator) {
@@ -69,6 +69,8 @@ export class LiveSource {
     }
     this.onUpdate = onUpdate;
     this.onError = onError;
+    this.onState = onState;
+    this.failures = 0;
     this.intervalMs = intervalMs;
     this.records = [];
     this.timer = null;
@@ -78,13 +80,76 @@ export class LiveSource {
   async start() {
     ready ??= init();
     await ready;
-    await this.poll();
-    this.timer = setInterval(() => void this.poll(), this.intervalMs);
+    this.running = true;
+    await this.tick();
+    void this.stream();
+  }
+
+  /**
+   * Follow the core's event stream, when it has one: every new evidence head
+   * fetches the next page at once, and polling drops to a slow safety net.
+   * Read with fetch, not EventSource, so operator headers go with it.
+   */
+  async stream() {
+    while (this.running) {
+      try {
+        this.abort = new AbortController();
+        const res = await fetch(`${this.base}/v1/stream`, { headers: this.headers, credentials: 'same-origin', signal: this.abort.signal });
+        if (!res.ok || !res.body) return; // no stream here: polling carries on
+        this.streaming = true;
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let cut;
+          while ((cut = buf.indexOf('\n\n')) >= 0) {
+            const msg = buf.slice(0, cut);
+            buf = buf.slice(cut + 2);
+            if (/^event: head/m.test(msg) && this.running) this.retryNow();
+          }
+        }
+      } catch {
+        /* dropped: reconnect below */
+      }
+      this.streaming = false;
+      if (!this.running) return;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.running = false;
+    this.abort?.abort();
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.onState({ state: 'disconnected' });
+  }
+
+  /** Poll now instead of waiting for the next scheduled one. */
+  retryNow() {
+    if (this.busy) {
+      this.again = true;
+      return;
+    }
+    if (this.timer) clearTimeout(this.timer);
+    void this.tick();
+  }
+
+  /**
+   * One poll, then the next one scheduled: every interval while the core
+   * answers, backing off to 30 seconds while it does not.
+   */
+  async tick() {
+    if (!this.running) return;
+    const ok = await this.poll();
+    if (!this.running) return;
+    this.failures = ok ? 0 : this.failures + 1;
+    const wait = ok ? (this.streaming ? 30_000 : this.intervalMs) : Math.min(30_000, this.intervalMs * 2 ** Math.min(this.failures, 4));
+    this.onState(ok ? { state: 'connected' } : { state: 'retrying', retryAt: Date.now() + wait, failures: this.failures });
+    this.timer = setTimeout(() => void this.tick(), wait);
   }
 
   async get(path, keepRaw = false) {
@@ -106,7 +171,7 @@ export class LiveSource {
   }
 
   async poll() {
-    if (this.busy) return;
+    if (this.busy) return true;
     this.busy = true;
     try {
       if (this.next === undefined) {
@@ -141,10 +206,17 @@ export class LiveSource {
         const incidents = await this.get('/v1/incidents').catch(() => []);
         this.onUpdate({ records: all, frames: recordsToFrames(all, { inferGaps: !(this.shards > 1) }), head: this.head, incidents, fresh: fresh.length, verifiedFrom: all[0]?.seq });
       } else this.onUpdate(null);
+      return true;
     } catch (e) {
       this.onError(e);
+      return false;
     } finally {
       this.busy = false;
+      // New evidence was announced during this poll: fetch it next.
+      if (this.again) {
+        this.again = false;
+        setTimeout(() => this.retryNow(), 0);
+      }
     }
   }
 

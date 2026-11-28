@@ -8,9 +8,14 @@ export const attestStep: (a: number, b: number, c: number, d: number, e: number,
 export const compileDeclarations: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const core_drift: (a: number) => [number, number];
 export const core_evidence: (a: number) => [number, number];
+export const core_evidenceFrom: (a: number, b: number, c: number) => [number, number];
 export const core_incidents: (a: number) => [number, number];
+export const core_lift: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const core_new: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const core_process: (a: number, b: number, c: number, d: number) => [number, number];
+export const core_replay: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const core_setEvidenceLimit: (a: number, b: number) => void;
+export const core_standing: (a: number, b: number) => [number, number];
 export const core_tick: (a: number, b: number) => [number, number];
 export const core_updatePolicy: (a: number, b: number, c: number, d: number) => [number, number];
 export const defaultPolicy: (a: number) => [number, number];

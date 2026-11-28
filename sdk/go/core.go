@@ -110,6 +110,26 @@ func (s *LocalSensor) UpdatePolicy(policy json.RawMessage) error {
 	return s.r.Call("sensor.update_policy", map[string]any{"policy": policy}, s.h, nil)
 }
 
+// EvidenceFrom returns up to limit sealed records from fromSeq, with the
+// chain head and the oldest sequence still held.
+func (c *Core) EvidenceFrom(fromSeq, limit int) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := c.r.Call("core.evidence_from", map[string]any{"from": fromSeq, "limit": limit}, c.h, &out)
+	return out, err
+}
+
+// SetEvidenceLimit keeps at most n records in memory (0: unlimited).
+func (c *Core) SetEvidenceLimit(n int) error {
+	return c.r.Call("core.set_evidence_limit", map[string]any{"limit": n}, c.h, nil)
+}
+
+// Lift lifts what stands against an entity and returns the allow verdict.
+func (c *Core) Lift(entity, reason, by string, now int64) (*Verdict, error) {
+	var v Verdict
+	err := c.r.Call("core.lift", map[string]any{"entity": entity, "reason": reason, "by": by, "now_ms": now}, c.h, &v)
+	return &v, err
+}
+
 // UpdatePolicy applies a newer verified policy to the embedded core.
 func (c *Core) UpdatePolicy(policy json.RawMessage, now int64) error {
 	return c.r.Call("core.update_policy", map[string]any{"policy": policy, "now_ms": now}, c.h, nil)

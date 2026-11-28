@@ -21,6 +21,11 @@ pub struct Route {
     pub business_action: String,
     /// Admin routes fail closed when their check fails (section 11.2).
     pub admin: bool,
+    /// What a body field outside allowed_properties means: "allow" (fine),
+    /// "record" (noted, never enforced) or "block" (a mass assignment
+    /// finding). Empty: the policy's `extra_fields` setting, else "block".
+    /// Privileged fields are checked whatever this says.
+    pub extra_fields: String,
     pub declared_in: String,
 }
 
@@ -70,6 +75,7 @@ pub fn compile_openapi(file: &str, text: &str) -> Result<Declarations, DeclareEr
                     roles: strings(op.get("x-ivar-roles")),
                     business_action: op.get("x-ivar-action").and_then(Value::as_str).unwrap_or("").to_string(),
                     admin: op.get("x-ivar-admin").and_then(Value::as_bool).unwrap_or(false) || template.starts_with("/admin"),
+                    extra_fields: op.get("x-ivar-extra-fields").and_then(Value::as_str).unwrap_or("").to_string(),
                     declared_in: file.to_string(),
                     ..Default::default()
                 };
@@ -77,6 +83,13 @@ pub fn compile_openapi(file: &str, text: &str) -> Result<Declarations, DeclareEr
                     .pointer("/requestBody/content/application~1json/schema")
                     .map(|s| resolve(&doc, s));
                 if let Some(schema) = schema {
+                    if route.extra_fields.is_empty() {
+                        if let Some(mode) = schema.get("x-ivar-extra-fields").and_then(Value::as_str) {
+                            route.extra_fields = mode.to_string();
+                        } else if schema.get("additionalProperties").and_then(Value::as_bool) == Some(true) {
+                            route.extra_fields = "allow".into();
+                        }
+                    }
                     if let Some(props) = schema.get("properties").and_then(Value::as_object) {
                         for (name, p) in props {
                             let p = resolve(&doc, p);

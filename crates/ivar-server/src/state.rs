@@ -425,6 +425,21 @@ impl AppState {
         Ok(v)
     }
 
+    /// Entities under a standing verdict and when each lapses.
+    pub fn standing(&self) -> Vec<(String, i64)> {
+        self.inner.lock().expect("state").core.standing_verdicts(now_ms())
+    }
+
+    /// Lift what stands against an entity: sealed as evidence, then an allow
+    /// verdict goes out on the feed so every enforcement point drops its block.
+    pub fn lift(&self, entity: &str, operator: &str, reason: &str) -> Option<Verdict> {
+        let mut g = self.inner.lock().expect("state");
+        let v = g.core.lift(entity, operator, reason, now_ms())?;
+        g.feed.push(&v);
+        g.core.evidence_mut().sync();
+        Some(v)
+    }
+
     /// Sink decisions reported by SDKs (intent refusals, invariant breaches, time locks).
     pub fn record_sink(&self, subject: EntityRef, decision: serde_json::Value) -> Option<String> {
         let open = decision.get("open_incident").and_then(|v| v.as_bool()).unwrap_or(false);

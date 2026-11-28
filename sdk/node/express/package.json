@@ -8,7 +8,7 @@
   "author": "Jhmeel Mikail (https://github.com/jhmeel)",
   "repository": { "type": "git", "url": "https://github.com/jhmeel/Ivar.git" },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-console.cjs",
     "test": "npm run build && node --test dist/test/*.test.js"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
     "typescript": "5.8.3"
   },
   "files": [
-    "dist/src"
+    "dist/src",
+    "console"
   ]
 }

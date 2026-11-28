@@ -117,7 +117,10 @@ pub fn default_invariants() -> Vec<Invariant> {
             scope: InvariantScope::Global,
             window_secs: 3600,
             limit: 5.0,
-            time_lock: Some(TimeLock { threshold: 0.0, delay_secs: 30 * 60, cancelling_owners: vec!["user:infra-owner".into()] }),
+            // No time lock by default: holding every destructive action needs
+            // a release flow the application has to build. Opt in with
+            // TIME_LOCKS once one exists.
+            time_lock: None,
             approvers: vec!["role:infra".into(), "role:infra".into()],
             action_on_breach: "block_and_alert".into(),
         },
@@ -143,7 +146,9 @@ pub fn spec_default_policy(now: i64) -> PolicyContent {
         version: 1,
         policy_version: "default-1".into(),
         issued_at: now,
-        expires_at: now + 30 * 24 * 3600 * 1000,
+        // The built-in default is unsigned and local, so it does not lapse
+        // under a long running process; signed bundles carry their own expiry.
+        expires_at: now + 10 * 365 * 24 * 3600 * 1000,
         thresholds: Thresholds::spec_defaults(),
         method_weights: crate::risk::RiskEngine::default_method_weights(),
         rules: vec![],

@@ -65,26 +65,60 @@ pub trait EvidenceStore {
     }
 }
 
+/// Evidence in memory, for tests, the SDKs and the browser. With a limit it
+/// keeps only the newest records (a ring), and the chain head carries on, so
+/// what remains still verifies from its first record and new records still
+/// link to the old ones.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryEvidenceStore {
-    records: Vec<EvidenceRecord>,
+    records: std::collections::VecDeque<EvidenceRecord>,
+    limit: Option<usize>,
+    head: Option<(u64, String)>,
 }
 
 impl EvidenceStore for MemoryEvidenceStore {
     fn head(&self) -> (u64, String) {
-        self.records.last().map(|r| (r.seq, r.hash.clone())).unwrap_or((0, GENESIS_HASH.into()))
+        self.head.clone().unwrap_or((0, GENESIS_HASH.into()))
     }
     fn put(&mut self, record: EvidenceRecord) {
-        self.records.push(record);
+        self.head = Some((record.seq, record.hash.clone()));
+        self.records.push_back(record);
+        if let Some(n) = self.limit {
+            while self.records.len() > n {
+                self.records.pop_front();
+            }
+        }
     }
     fn records(&self) -> Vec<EvidenceRecord> {
-        self.records.clone()
+        self.records.iter().cloned().collect()
+    }
+    fn records_from(&self, from: u64, limit: usize) -> Vec<EvidenceRecord> {
+        let first = self.records.front().map(|r| r.seq).unwrap_or(1);
+        let skip = from.saturating_sub(first) as usize;
+        self.records.iter().skip(skip).take(limit).cloned().collect()
     }
 }
 
 impl MemoryEvidenceStore {
     pub fn from_records(records: Vec<EvidenceRecord>) -> Self {
-        MemoryEvidenceStore { records }
+        let head = records.last().map(|r| (r.seq, r.hash.clone()));
+        MemoryEvidenceStore { records: records.into(), limit: None, head }
+    }
+
+    /// Keep at most `n` records (0: no limit). Older ones are dropped; ship
+    /// them somewhere first if they must be kept.
+    pub fn set_limit(&mut self, n: usize) {
+        self.limit = (n > 0).then_some(n);
+        if let Some(n) = self.limit {
+            while self.records.len() > n {
+                self.records.pop_front();
+            }
+        }
+    }
+
+    /// The oldest sequence still held.
+    pub fn first_seq(&self) -> u64 {
+        self.records.front().map(|r| r.seq).unwrap_or(self.head().0 + 1)
     }
 }
 

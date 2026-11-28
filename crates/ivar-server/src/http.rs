@@ -27,6 +27,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/metrics", get(metrics))
         .route("/v1/events", post(events))
         .route("/v1/verdicts", get(verdicts))
+        .route("/v1/verdicts/standing", get(standing))
+        .route("/v1/verdicts/lift", post(lift))
         .route("/v1/adapters/{engine}", post(adapter))
         .route("/v1/sink-decisions", post(sink_decision))
         .route("/v1/policy/bundle", get(policy_bundle))
@@ -38,6 +40,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/approvals", get(approvals))
         .route("/v1/approvals/{id}", post(approve))
         .route("/v1/evidence", get(evidence))
+        .route("/v1/stream", get(stream))
         .with_state(state)
 }
 
@@ -241,6 +244,36 @@ fn authorize(s: &AppState, h: &HeaderMap, action: &str, target: &str) -> Result<
     }
 }
 
+/// Entities under a standing verdict (block, challenge, throttle, contain).
+async fn standing(State(s): S, h: HeaderMap) -> Response {
+    if let Err(r) = authorize(&s, &h, "read", "verdicts") {
+        return r;
+    }
+    Json(json!(s.standing().into_iter().map(|(entity, until)| json!({ "entity": entity, "until": until })).collect::<Vec<_>>())).into_response()
+}
+
+#[derive(Deserialize)]
+struct LiftBody {
+    entity: String,
+    #[serde(default)]
+    reason: String,
+}
+
+/// An operator lifts a block, challenge, throttle or containment.
+async fn lift(State(s): S, h: HeaderMap, Json(b): Json<LiftBody>) -> Response {
+    let op = match authorize(&s, &h, "reverse", &b.entity) {
+        Ok(op) => op,
+        Err(r) => return r,
+    };
+    if b.reason.trim().is_empty() {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "a reason is required: it is sealed with the lift");
+    }
+    match s.lift(&b.entity, &op, b.reason.trim()) {
+        Some(v) => Json(json!({ "lifted": b.entity, "verdict": v })).into_response(),
+        None => err(StatusCode::NOT_FOUND, "nothing stands against that entity"),
+    }
+}
+
 async fn policy_upload(State(s): S, h: HeaderMap, body: String) -> Response {
     if let Err(r) = authorize(&s, &h, "set_posture", "policy") {
         return r;
@@ -372,6 +405,24 @@ async fn evidence(State(s): S, h: HeaderMap, Query(q): Query<From>) -> Response 
     // reader must not infer unobserved gaps from jumps in it.
     res.headers_mut().insert("x-ivar-shards", s.shards.into());
     res
+}
+
+/// Server-sent events: the evidence head each time it moves, so a console
+/// fetches the next page at once instead of polling for it.
+async fn stream(State(s): S, h: HeaderMap) -> Response {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio_stream::StreamExt;
+    if let Err(r) = authorize(&s, &h, "read", "evidence") {
+        return r;
+    }
+    let last = Arc::new(AtomicU64::new(u64::MAX));
+    let ticks = tokio_stream::wrappers::IntervalStream::new(tokio::time::interval(std::time::Duration::from_millis(250)));
+    let events = ticks.filter_map(move |_| {
+        let head = s.inner.lock().ok()?.core.evidence().reader().head();
+        (last.swap(head, Ordering::Relaxed) != head).then(|| Ok::<_, std::convert::Infallible>(Event::default().event("head").data(json!({ "head_seq": head }).to_string())))
+    });
+    Sse::new(events).keep_alive(KeepAlive::default()).into_response()
 }
 
 async fn metrics(State(s): S) -> Response {

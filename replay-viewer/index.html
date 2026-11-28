@@ -34,6 +34,12 @@
     <label class="field"><span>Redaction key</span><input type="text" id="redaction-key" placeholder="hex" spellcheck="false" autocomplete="off"></label>
     <button id="load-sample" type="button" class="btn btn-primary">Load sample</button>
   </div>
+  <div class="loaders live-status" id="live-status" hidden>
+    <span class="status-dot" id="live-dot" aria-hidden="true"></span>
+    <span id="live-state" role="status" aria-live="polite">Connecting…</span>
+    <button type="button" class="btn btn-ghost" id="live-retry" hidden>Retry now</button>
+    <button type="button" class="btn btn-ghost" id="live-disconnect">Disconnect</button>
+  </div>
   <form class="loaders" id="live-loaders" hidden>
     <label class="field"><span>Core</span><input type="text" id="live-url" placeholder="same origin" spellcheck="false" autocomplete="off"></label>
     <label class="field"><span>Operator</span><input type="text" id="live-operator" placeholder="set by SSO" spellcheck="false" autocomplete="off"></label>
@@ -68,6 +74,7 @@
     <a href="#/events" data-view="events"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Events</span><b id="nav-events-count"></b></a>
     <a href="#/sessions" data-view="sessions"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v9H8l-4 3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Sessions</span><b id="nav-sessions-count"></b></a>
     <a href="#/entities" data-view="entities"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 17c1-3.5 3.5-5 6-5s5 1.5 6 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Entities</span><b id="nav-entities-count"></b></a>
+    <a href="#/routes" data-view="routes"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Routes</span></a>
     <a href="#/graph" data-view="graph"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="15" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 5.5 13 6.8M6 7l1.6 6M13.8 8.6 9.5 13.6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Graph</span></a>
   </nav>
 
@@ -78,6 +85,7 @@
     <section class="view" data-view="events" aria-label="Events" hidden></section>
     <section class="view" data-view="sessions" aria-label="Sessions" hidden></section>
     <section class="view" data-view="entities" aria-label="Entities" hidden></section>
+    <section class="view" data-view="routes" aria-label="Routes" hidden></section>
     <section class="view" data-view="graph" aria-label="Graph" hidden></section>
   </main>
 
@@ -87,6 +95,7 @@
       <div class="drawer-nav">
         <button type="button" class="btn btn-icon btn-ghost" id="drawer-prev" aria-label="Previous frame" title="Previous (k)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5 7 10l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="btn btn-icon btn-ghost" id="drawer-next" aria-label="Next frame" title="Next (j)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="btn btn-icon btn-ghost" id="drawer-expand" aria-label="Expand detail" aria-pressed="false" title="Expand (x)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="btn btn-icon btn-ghost" id="drawer-close" aria-label="Close detail" title="Close (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       </div>
     </header>
@@ -97,7 +106,7 @@
   <footer class="player" aria-label="Playback">
     <div class="transport">
       <button id="step-back" type="button" class="btn btn-icon" aria-label="Step back" title="Step back (left arrow)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12M16 4 8 10l8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
-      <button id="play" type="button" class="btn btn-play" aria-label="Play" title="Play or pause (space)">
+      <button id="play" type="button" class="btn btn-play" aria-label="Play" title="Play full screen (space) · Shift+click plays inline">
         <svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="currentColor"/></svg>
         <svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z" fill="currentColor"/></svg>
       </button>

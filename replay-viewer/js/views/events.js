@@ -41,7 +41,7 @@ export class EventsView {
         <select id="ev-sensor" aria-label="Sensor"><option value="">All sensors</option>${sensors.map((s) => `<option value="${esc(s)}" ${this.q.sensor === s ? 'selected' : ''}>${esc(shortId(s, 28))}</option>`).join('')}</select>
         <label class="toggle"><input type="checkbox" id="ev-security" ${this.q.securityOnly ? 'checked' : ''}><span>Security only</span></label>
         <span class="count" id="ev-count"></span>
-        <div class="chips" style="flex-basis:100%">${KINDS.filter((k) => m.kinds[k]).map((k) => `<button type="button" class="chip${this.q.kinds.has(k) ? ' on' : ''}" data-kind="${k}">${esc(kindLabel(k))} <span class="muted">${m.kinds[k]}</span></button>`).join('')}
+        <div class="chips" style="flex-basis:100%">${KINDS.filter((k) => m.kinds[k] || this.q.kinds.has(k)).map((k) => `<button type="button" class="chip${this.q.kinds.has(k) ? ' on' : ''}" data-kind="${k}">${esc(kindLabel(k))} <span class="muted">${m.kinds[k] ?? 0}</span></button>`).join('')}
           ${this.q.entity ? `<span class="chip on" title="entity filter">${esc(shortId(this.q.entity, 34))} <button type="button" class="chip" data-clear="entity" aria-label="Clear entity filter" style="padding:0 6px">×</button></span>` : ''}
           ${this.q.from !== undefined ? `<span class="chip on">+${(this.q.from / 1000).toFixed(1)} s to +${(this.q.to / 1000).toFixed(1)} s <button type="button" class="chip" data-clear="window" aria-label="Clear time window" style="padding:0 6px">×</button></span>` : ''}
         </div>
@@ -122,8 +122,17 @@ export class EventsView {
         <span>${r.risk !== undefined ? `<span class="mono">${r.risk.toFixed(2)}</span>` : ''}</span>
       </div>`;
     }
-    this.spacer.innerHTML = html || (this.rows.length ? '' : '<div class="empty">No frames match these filters.</div>');
+    const filtered = this.q.text || this.q.kinds.size || this.q.decision || this.q.sensor || this.q.entity || this.q.securityOnly || this.q.from !== undefined;
+    this.spacer.innerHTML = html || (this.rows.length ? '' : `<div class="empty">No frames match these filters.${filtered ? ' <button type="button" class="btn" data-clear-all>Show all frames</button>' : ''}</div>`);
+    this.spacer.querySelector('[data-clear-all]')?.addEventListener('click', () => this.clearAll());
     this.spacer.querySelectorAll('.row').forEach((row) => row.addEventListener('click', () => this.open(Number(row.dataset.i))));
+  }
+
+  /** Drop every filter, including ones carried in from a link. */
+  clearAll() {
+    this.q = { text: '', kinds: new Set(), decision: '', sensor: '', entity: '', securityOnly: false };
+    if (location.hash.includes('?')) history.replaceState(null, '', location.hash.split('?')[0] || '#/events');
+    this.render();
   }
 
   open(i) {
