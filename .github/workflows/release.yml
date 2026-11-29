@@ -176,9 +176,14 @@ jobs:
           git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag -a "$TAG" -m "IVAR ${TAG#v}" "$GITHUB_SHA"
           git rev-parse -q --verify "refs/tags/sdk/go/$TAG" >/dev/null || git tag -a "sdk/go/$TAG" -m "IVAR Go SDK ${TAG#v}" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG" "refs/tags/sdk/go/$TAG"
+      - name: Release notes from the changelog
+        run: |
+          awk -v v="${TAG#v}" '$0 == "## " v {on=1; next} /^## / && on {exit} on' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || { echo "CHANGELOG.md has no section for ${TAG#v}"; exit 1; }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
           name: IVAR ${{ env.TAG }}
           files: dist/*
+          body_path: release-notes.md
           generate_release_notes: true

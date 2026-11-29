@@ -96,3 +96,30 @@ fn extra_body_fields_follow_the_route_mode() {
     let out = core.process(write("/settings", &["theme", "font"], 5), 1_005);
     assert!(out.findings.is_empty() && out.observe_only.iter().any(|f| f.rule == "undeclared_field"), "record: noted, never enforced");
 }
+
+#[test]
+fn each_instance_owns_its_chains() {
+    let with = |chains: serde_json::Value| {
+        let mut p = policy();
+        p.settings.insert("intent_chains".into(), chains);
+        p
+    };
+    let first = DecisionCore::new(with(json!({ "refund_owned_a": ["request", "approve", "refund"] })), CoreOptions::default()).unwrap();
+    let mut second = DecisionCore::new(with(json!({ "transfer_owned_b": ["request", "transfer"] })), CoreOptions::default()).unwrap();
+    assert!(chain_for("refund_owned_a").is_some(), "a second instance does not replace the first one's chains");
+    assert!(chain_for("transfer_owned_b").is_some());
+
+    second.update_policy(policy(), 1_000).unwrap();
+    assert!(chain_for("transfer_owned_b").is_none(), "a policy without intent_chains removes the chains it declared");
+    assert!(chain_for("refund_owned_a").is_some(), "and leaves the other instance's alone");
+
+    let owner = ivar_core::intent::ChainOwner::new();
+    let errors = owner.register(&json!({ "intent_chains": { "refund_owned_a": ["request", "refund"] } }));
+    assert!(errors.iter().any(|e| e.contains("another IVAR instance")), "a conflicting declaration is reported: {errors:?}");
+    assert_eq!(chain_for("refund_owned_a").unwrap().steps.len(), 3, "the first declaration stays in force");
+
+    drop(first);
+    assert_eq!(chain_for("refund_owned_a").unwrap().steps.len(), 2, "once the first instance is gone, the other declaration applies");
+    drop(owner);
+    assert!(chain_for("refund_owned_a").is_none(), "a dropped instance leaves nothing behind");
+}

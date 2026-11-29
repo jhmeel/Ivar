@@ -153,34 +153,34 @@ container images in GitHub's registry under `ghcr.io/jhmeel/ivar`.
 
 | Component | Install |
 |---|---|
-| Node.js SDK | `npm install https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-express-0.1.3.tgz` |
-| Python SDK | `pip install https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-0.1.3-py3-none-any.whl` |
-| Go SDK | `go get github.com/jhmeel/ivar/sdk/go@v0.1.3` |
+| Node.js SDK | `npm install https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-express-0.1.4.tgz` |
+| Python SDK | `pip install https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-0.1.4-py3-none-any.whl` |
+| Go SDK | `go get github.com/jhmeel/ivar/sdk/go@v0.1.4` |
 | Java SDK | the jar and pom from the release, installed into your local Maven repository (below) |
 | PHP SDK | the zip from the release, through a Composer `package` repository (below) |
 | .NET SDK | the `.nupkg` from the release, added from a local folder (below) |
-| Core, control plane, connectors, sensors | `docker pull ghcr.io/jhmeel/ivar/core:v0.1.3` (also `control`, `connectors`, `sensors`) |
-| Edge filter for Envoy and Istio | `ghcr.io/jhmeel/ivar/edge-filter:v0.1.3`, or `ivar_edge_filter.wasm` from the release |
-| Linux binaries | `ivar-0.1.3-linux-x86_64.tar.gz` from the release |
+| Core, control plane, connectors, sensors | `docker pull ghcr.io/jhmeel/ivar/core:v0.1.4` (also `control`, `connectors`, `sensors`) |
+| Edge filter for Envoy and Istio | `ghcr.io/jhmeel/ivar/edge-filter:v0.1.4`, or `ivar_edge_filter.wasm` from the release |
+| Linux binaries | `ivar-0.1.4-linux-x86_64.tar.gz` from the release |
 
 Verify what you download:
 
 ```bash
-curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.3/SHA256SUMS
+curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.4/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 The Python SDK also installs straight from git, without a release:
-`pip install "ivar @ git+https://github.com/jhmeel/Ivar.git@v0.1.3#subdirectory=sdk/python"`.
+`pip install "ivar @ git+https://github.com/jhmeel/Ivar.git@v0.1.4#subdirectory=sdk/python"`.
 
 **Java**, with Maven or Gradle:
 
 ```bash
-curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-java-0.1.3.jar -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-java-0.1.3.pom
-mvn install:install-file -Dfile=ivar-java-0.1.3.jar -DpomFile=ivar-java-0.1.3.pom
+curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-java-0.1.4.jar -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-java-0.1.4.pom
+mvn install:install-file -Dfile=ivar-java-0.1.4.jar -DpomFile=ivar-java-0.1.4.pom
 ```
 
-then depend on `dev.ivar:ivar-java:0.1.3` (Gradle: add `mavenLocal()` to the
+then depend on `dev.ivar:ivar-java:0.1.4` (Gradle: add `mavenLocal()` to the
 repositories). Its own dependencies resolve from Maven Central as usual.
 
 **PHP**, in `composer.json`:
@@ -191,13 +191,13 @@ repositories). Its own dependencies resolve from Maven Central as usual.
     "type": "package",
     "package": {
       "name": "ivar/ivar-php",
-      "version": "0.1.3",
-      "dist": { "url": "https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-php-0.1.3.zip", "type": "zip" },
+      "version": "0.1.4",
+      "dist": { "url": "https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-php-0.1.4.zip", "type": "zip" },
       "require": { "php": ">=8.1", "ext-ffi": "*", "ext-json": "*" },
       "autoload": { "psr-4": { "Ivar\\": "src/" } }
     }
   }],
-  "require": { "ivar/ivar-php": "0.1.3" }
+  "require": { "ivar/ivar-php": "0.1.4" }
 }
 ```
 
@@ -205,10 +205,10 @@ repositories). Its own dependencies resolve from Maven Central as usual.
 
 ```bash
 mkdir -p packages
-curl -L -o packages/Ivar.AspNetCore.0.1.3.nupkg https://github.com/jhmeel/Ivar/releases/download/v0.1.3/Ivar.AspNetCore.0.1.3.nupkg
+curl -L -o packages/Ivar.AspNetCore.0.1.4.nupkg https://github.com/jhmeel/Ivar/releases/download/v0.1.4/Ivar.AspNetCore.0.1.4.nupkg
 dotnet new nugetconfig
 dotnet nuget add source ./packages --name ivar-release --configfile nuget.config
-dotnet add package Ivar.AspNetCore --version 0.1.3
+dotnet add package Ivar.AspNetCore --version 0.1.4
 ```
 
 The folder is added next to nuget.org, which still serves the SDK's own
@@ -287,8 +287,8 @@ download has everything these steps need: the binaries in `bin/`, a starter
 policy in `share/ivar/policy/`, the attack replay library and the console.
 
 ```bash
-curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-0.1.3-linux-x86_64.tar.gz
-tar -xzf ivar-0.1.3-linux-x86_64.tar.gz && cd ivar-0.1.3-linux-x86_64
+curl -LO https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-0.1.4-linux-x86_64.tar.gz
+tar -xzf ivar-0.1.4-linux-x86_64.tar.gz && cd ivar-0.1.4-linux-x86_64
 export PATH="$PWD/bin:$PATH"
 cp share/ivar/policy/*.yaml .     # policy.yaml, openapi.yaml, time-locks.yaml, operator-decisions.yaml
 
@@ -337,7 +337,7 @@ or with the image, which reads them from `/etc/ivar`:
 
 ```bash
 docker run -d --name ivar-core -p 8080:8080 -v "$PWD:/etc/ivar:ro" -v ivar-evidence:/var/lib/ivar \
-  ghcr.io/jhmeel/ivar/core:v0.1.3 serve --config /etc/ivar/core.yaml
+  ghcr.io/jhmeel/ivar/core:v0.1.4 serve --config /etc/ivar/core.yaml
 ```
 
 The redaction key is shared with every sensor: payload values and
@@ -370,7 +370,7 @@ one does the same four things:
 #### Node.js (Express)
 
 ```bash
-npm install https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-express-0.1.3.tgz
+npm install https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-express-0.1.4.tgz
 ```
 
 ```js
@@ -443,7 +443,7 @@ with a cancellation window.
 #### Python (FastAPI, Starlette, any ASGI app)
 
 ```bash
-pip install https://github.com/jhmeel/Ivar/releases/download/v0.1.3/ivar-0.1.3-py3-none-any.whl
+pip install https://github.com/jhmeel/Ivar/releases/download/v0.1.4/ivar-0.1.4-py3-none-any.whl
 ```
 
 ```python
@@ -513,7 +513,7 @@ as above.
 #### Go (net/http)
 
 ```bash
-go get github.com/jhmeel/ivar/sdk/go@v0.1.3
+go get github.com/jhmeel/ivar/sdk/go@v0.1.4
 ```
 
 ```go
@@ -574,7 +574,7 @@ After installing the jar from the release (see [Installation](#installation)):
 <dependency>
   <groupId>dev.ivar</groupId>
   <artifactId>ivar-java</artifactId>
-  <version>0.1.3</version>
+  <version>0.1.4</version>
 </dependency>
 ```
 
@@ -629,7 +629,7 @@ On plain Jakarta EE register the same filter in `web.xml` or with
 Add the release as a Composer package repository (see [Installation](#installation)), then:
 
 ```bash
-composer require ivar/ivar-php:0.1.3
+composer require ivar/ivar-php:0.1.4
 ```
 
 The SDK runs the core with wasmtime through FFI: enable `ffi.enable=1` and
@@ -683,7 +683,7 @@ a small file and applied by every worker.
 With the release package added as a source (see [Installation](#installation)):
 
 ```bash
-dotnet add package Ivar.AspNetCore --version 0.1.3
+dotnet add package Ivar.AspNetCore --version 0.1.4
 ```
 
 ```csharp
@@ -768,7 +768,12 @@ Per route, `x-ivar-extra-fields: allow | record | block` on an OpenAPI
 operation, or `additionalProperties: true` on its schema, overrides
 `extra_fields`. Privileged fields are checked whatever the mode. Built-in
 chains (payout, signing, deploy, role grant, bulk export, agent action)
-cannot be redefined by a policy, only added to.
+cannot be redefined by a policy, only added to. Declared chains belong to
+the instance whose policy declared them: a second IVAR instance in the same
+process adds its own without replacing the first's, a policy update that
+drops `intent_chains` removes them, and closing the instance removes them
+too. If two instances declare the same action with different steps, the
+first stays in force and the second is told so.
 
 A request the SDK refuses under a standing verdict is recorded once and not
 judged again, so a blocked client retrying does not escalate its block or
@@ -785,7 +790,7 @@ your own error shape, handle them yourself:
 const mw = ivar({
   mode: 'enforce',
   identity: (req) => req.user?.id,
-  adminPrefixes: ['/api/admin'],      // matched against the full path, wherever IVAR is mounted
+  adminPrefixes: ['/admin'],          // default; matches any path segment, so /api/v1/admin/... too
   challengeStatus: 403,
   onRefuse: (req, res, r) => {
     res.status(r.status).json({ ok: false, error: { code: r.code, retryAfter: r.retryAfterSeconds, ref: r.verdictId } });
@@ -846,7 +851,11 @@ who may use it:
 
 ```ts
 app.use('/ivar', mw.console({
-  auth: (req) => (req.user?.isStaff ? { operator: req.user.email, roles: ['analyst'] } : null),
+  // May be async: check your session store or database here.
+  auth: async (req) => {
+    const user = await sessions.userFor(req);
+    return user?.isStaff ? { operator: user.email, roles: ['analyst'] } : null;
+  },
 }));
 ```
 
@@ -855,8 +864,13 @@ pages as the sealed bytes (verified in the browser), lists the
 application's routes with their traffic, replays incidents from the
 embedded core, lets an `incident_lead` lift verdicts, and is told of new
 evidence over a server-sent event stream rather than polling. Without
-`auth` every console request is refused. `discoverRoutes(app)` returns the
-same route list for your own use.
+`auth` every console request is refused, and an `auth` that throws refuses
+with 503. Console responses carry their own content security policy
+(`CONSOLE_CSP`, which allows `'wasm-unsafe-eval'` for the replay engine and
+nothing from other origins), replacing helmet's on that path only; the rest
+of the application keeps its own. `discoverRoutes(app)` returns the same
+route list for your own use, on Express 4 and 5, mounts with parameters
+included.
 
 ### Gateways and the edge
 
@@ -1107,7 +1121,7 @@ curl -X POST http://ivar-core:8080/v1/events -H 'content-type: application/json'
   "events": [{
     "class_uid": 6003, "category_uid": 6, "activity_name": "business.action", "time": 1795000000000,
     "actor": { "user": { "uid": "kh_9f2c...", "type": "human" } },
-    "src_endpoint": { "ip": "10.1.3.3" },
+    "src_endpoint": { "ip": "10.1.4.3" },
     "ivar": { "sensor_id": "billing-batch", "sensor_type": "app_sdk", "observation_point": "app_sdk",
               "sensor_seq": 42, "business_action": "refund", "value_moved": 1200 }
   }]

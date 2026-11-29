@@ -32,6 +32,9 @@ pub struct SensorPolicy {
     /// static files).
     refuse_undeclared: bool,
     undeclared_exempt: Vec<String>,
+    /// The intent chains this policy declared, held while the sensor uses it.
+    #[allow(dead_code)]
+    chains: crate::intent::ChainOwner,
 }
 
 impl SensorPolicy {
@@ -44,7 +47,8 @@ impl SensorPolicy {
     }
 
     pub fn from_policy(p: &PolicyContent) -> Self {
-        crate::intent::register_chains(&serde_json::to_value(&p.settings).unwrap_or_default());
+        let chains = crate::intent::ChainOwner::new();
+        chains.register(&serde_json::to_value(&p.settings).unwrap_or_default());
         let decoy_routes = p.decoys.iter().filter(|d| d.kind == "route").map(|d| (d.marker.clone(), d.decoy_id.clone())).collect();
         let block_alerts = p
             .settings
@@ -68,6 +72,7 @@ impl SensorPolicy {
             verdicts: BTreeMap::new(),
             enforce,
             refuse_undeclared,
+            chains,
             undeclared_exempt,
         }
     }

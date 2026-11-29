@@ -73,7 +73,7 @@ export interface IvarOptions {
   challengeStatus?: number;
   /** Called on alerts: SDK faults, fail open, refused actions. */
   onAlert?: (alert: Alert) => void;
-  /** Respond to a challenge (step up verification). Defaults to 401 with a step up header. */
+  /** Respond to a challenge (step up verification). Defaults to challengeStatus (403) with a step up header. */
   onChallenge?: (req: Request, res: import('express').Response, verdict: Verdict) => void;
 }
 

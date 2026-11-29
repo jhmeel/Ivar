@@ -1,12 +1,15 @@
 {
   "name": "@ivar/express",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "IVAR application SDK for Express: observe first, enforce per control, intent bound action sinks",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
   "license": "Apache-2.0",
   "author": "Jhmeel Mikail (https://github.com/jhmeel)",
-  "repository": { "type": "git", "url": "https://github.com/jhmeel/Ivar.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jhmeel/Ivar.git"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-console.cjs",
     "test": "npm run build && node --test dist/test/*.test.js"
@@ -21,6 +24,7 @@
     "@types/express": "5.0.3",
     "@types/node": "22.15.30",
     "express": "5.1.0",
+    "express4": "npm:express@^4.22.1",
     "typescript": "5.8.3"
   },
   "files": [

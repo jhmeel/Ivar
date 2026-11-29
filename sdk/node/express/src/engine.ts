@@ -15,6 +15,8 @@ export class Engine {
   private sensor: core.LocalSensor;
   private embedded?: core.Core;
   private verdictCache = new Map<string, Verdict>();
+  /** Set once close() has released the WebAssembly instances. */
+  closed = false;
 
   constructor(policy: unknown, redactionKey: string, embedded: boolean, private warmups = 40) {
     this.policyJson = policy ? (typeof policy === 'string' ? policy : JSON.stringify(policy)) : core.defaultPolicy(Date.now());
@@ -46,13 +48,28 @@ export class Engine {
     const sensor = new core.LocalSensor(policyJson);
     if (this.embedded) {
       const r = JSON.parse(this.embedded.updatePolicy(policyJson, now));
-      if (r.error) throw new Error(r.error);
+      if (r.error) {
+        sensor.free();
+        throw new Error(r.error);
+      }
     }
+    // Freed at once rather than left to the garbage collector, so what the
+    // old policy declared (its intent chains) goes with it.
+    this.sensor.free();
     this.sensor = sensor;
     this.policyJson = policyJson;
     this.policyVersion = Number(JSON.parse(policyJson).version ?? 0);
     for (const v of this.verdictCache.values()) if (!v.expires_at || v.expires_at > now) this.sensor.pushVerdict(JSON.stringify(v));
     this.warm();
+  }
+
+  /** Release the WebAssembly instances; the engine is not used afterwards. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.sensor.free();
+    this.embedded?.free();
+    this.embedded = undefined;
   }
 
   /** The sensor fast path: known attacks and cached verdicts, no round trip. */
@@ -112,7 +129,7 @@ export class Engine {
   /** Verdict management: what stands, lifting it, expiring one verdict. */
   readonly verdicts = {
     /** Every unexpired verdict this process enforces, by entity. */
-    list: (now = Date.now()): Verdict[] => [...this.verdictCache.values()].filter((v) => !v.expires_at || v.expires_at > now || v.decision === 'contain'),
+    list: (now = Date.now()): Verdict[] => [...this.verdictCache.values()].filter((v) => !v.expires_at || v.expires_at > now),
     /**
      * Lift whatever stands against an entity ("ip:203.0.113.5",
      * "session:abc", "user:kh_..."). The embedded core seals the lift as

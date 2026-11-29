@@ -10,5 +10,5 @@
 mod chains;
 mod token;
 
-pub use chains::{chain_for, register_chains, DeclaredChain, IntentChain, CHAINS};
+pub use chains::{chain_for, parse_chains, ChainOwner, DeclaredChain, IntentChain, CHAINS};
 pub use token::{narrow, IntentError, IntentIssuer, IntentVerifier, Narrowing, StepAttestor, VerifyRequest};

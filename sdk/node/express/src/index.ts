@@ -25,7 +25,7 @@ export { mintIntent, attestStep, narrowIntent, stepPublicKey, INTENT_HEADER } fr
 export { ActionSink } from './sink';
 export { keyedHash } from './redact';
 export { verifyBundle } from './policy';
-export { discoverRoutes, type ConsoleOptions, type ConsoleAuth, type RouteInfo } from './console';
+export { discoverRoutes, CONSOLE_CSP, type ConsoleOptions, type ConsoleAuth, type ConsoleOperator, type RouteInfo } from './console';
 
 export interface RequestIvar {
   /** Report a login attempt so spraying and takeover can be correlated. */
@@ -64,6 +64,22 @@ export interface IvarMiddleware extends RequestHandler {
 }
 
 const DEFAULT_ADMIN_PREFIXES = ['/admin'];
+
+/**
+ * Whether a request falls under an admin prefix. A prefix matches at any
+ * segment boundary of the full path, so /admin covers /admin/users and also
+ * /api/v1/admin/users when the routes are mounted under /api/v1: failing
+ * closed must not depend on where the application mounts them.
+ */
+export function isAdminPath(prefixes: string[], path: string, fullPath: string): boolean {
+  // Express matches routes without regard to case, so the check does too.
+  const paths = [path.toLowerCase(), fullPath.toLowerCase()];
+  return prefixes.some((raw) => {
+    const p = `/${raw.toLowerCase().replace(/^\/+|\/+$/g, '')}`;
+    if (p === '/') return true;
+    return paths.some((x) => x.endsWith(p) || x.includes(`${p}/`));
+  });
+}
 /** Distinct identities behind one client address that suggest the address is a proxy. */
 const CROWDED_IDENTITIES = 10;
 
@@ -158,6 +174,7 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
     const activity = String(event.activity_name ?? '');
     const urgent = activity.startsWith('auth.') || activity === 'business.action';
     setImmediate(() => {
+      if (closed) return;
       try {
         if (transport) transport.send(event, urgent);
         else {
@@ -192,12 +209,15 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
     }
   };
 
+  let closed = false;
   const middleware = ((req: Request, res: Response, next: NextFunction) => {
+    // After close the application is shutting down: requests pass untouched.
+    if (closed) return next();
     const started = performance.now();
     // Full path as the client sent it, and the path relative to the mount:
     // a prefix holds wherever IVAR is mounted.
     const fullPath = (req.originalUrl ?? req.url ?? '').split('?')[0];
-    const admin = adminPrefixes.some((p) => req.path.startsWith(p) || fullPath.startsWith(p));
+    const admin = isAdminPath(adminPrefixes, req.path, fullPath);
     req.ivarRequestId = (req.headers['x-request-id'] as string | undefined) ?? randomUUID();
     checkClientIp(req, opts.identity(req));
     req.ivar = {
@@ -247,8 +267,12 @@ export function ivar(opts: IvarOptions): IvarMiddleware {
   middleware.refreshPolicy = () => refresher.refresh();
   middleware.console = (o: ConsoleOptions) => consoleRouter(engine, o);
   middleware.close = () => {
+    if (closed) return;
+    closed = true;
     refresher.stop();
     transport?.close();
+    // Released after events already queued have been handled.
+    setImmediate(() => engine.close());
   };
 
   middleware.guard = (action: string, keys: IntentKeys, g: GuardOptions = {}) => {

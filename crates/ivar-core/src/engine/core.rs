@@ -67,6 +67,8 @@ pub struct DecisionCore<S: EvidenceStore = MemoryEvidenceStore> {
     accounts_by_ip: BTreeMap<String, BTreeSet<String>>,
     /// Event time of the next idle sweep.
     next_sweep: i64,
+    /// The intent chains this core's policy declared, removed with the core.
+    chains: crate::intent::ChainOwner,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -145,7 +147,8 @@ impl DecisionCore<MemoryEvidenceStore> {
 impl<S: EvidenceStore> DecisionCore<S> {
     pub fn with_store(policy: PolicyContent, opts: CoreOptions, evidence: S) -> Result<Self, CoreError> {
         let settings = Settings::from_map(&policy.settings);
-        crate::intent::register_chains(&serde_json::to_value(&policy.settings).unwrap_or_default());
+        let chains = crate::intent::ChainOwner::new();
+        chains.register(&serde_json::to_value(&policy.settings).unwrap_or_default());
         let cedar = CedarPolicy::parse(&policy.cedar_policies).map_err(|e| CoreError::Policy(e.to_string()))?;
         let declared = Declarations::parse(&policy.declared).map_err(|e| CoreError::Policy(format!("declared intent does not parse: {e}")))?;
         let mut graph = TrustGraph::new();
@@ -176,6 +179,7 @@ impl<S: EvidenceStore> DecisionCore<S> {
             settings,
             policy,
             evidence,
+            chains,
         })
     }
 
@@ -188,7 +192,7 @@ impl<S: EvidenceStore> DecisionCore<S> {
         let cedar = CedarPolicy::parse(&policy.cedar_policies).map_err(|e| CoreError::Policy(e.to_string()))?;
         let declared = Declarations::parse(&policy.declared).map_err(|e| CoreError::Policy(format!("declared intent does not parse: {e}")))?;
         let catalog = RuleCatalog::from_policy(&policy);
-        crate::intent::register_chains(&serde_json::to_value(&policy.settings).unwrap_or_default());
+        self.chains.register(&serde_json::to_value(&policy.settings).unwrap_or_default());
         let mut changed = Vec::new();
         for r in catalog.all() {
             if self.catalog.get(&r.rule_id) != Some(r) {
